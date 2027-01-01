@@ -1,0 +1,31 @@
+// Moduł wewnętrzny: środek modelu języka. Funkcje dla użytkownika biblioteki, np. {train_text}, są w soai.sowa.
+
+fn start_weights(size: TextShape, seed: Int) -> List<Float>
+  desc Wagi nienauczonego modelu.
+
+  example len(start_weights(TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1), 1)) == 275
+
+fn next_scores(model: TextModel, text: List<Int>) -> List<Float>
+  desc Wyjście modelu dla ostatniego tokenu z text: liczba dla każdego tokenu, przed zamianą na szanse.
+
+  example
+    size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+    next_scores(TextWeights(size: size, weights: zeros(272) + [5, 6, 7]), [0, 1]) == [5, 6, 7]
+
+fn fragment_errors(model: TextModel, text: List<Int>, starts: List<Int>, length: Int) -> List<Float>
+  desc Błąd dla każdego tokenu z kawałków text. Kawałki zaczynają się w starts i mają length tokenów.
+
+  example
+    size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+    errors = fragment_errors(TextWeights(size: size, weights: zeros(275)), [0, 1, 2, 0], [0, 1], 2)
+    errors.map(error => round(error, 9)) == [1.098612289, 1.098612289, 1.098612289, 1.098612289]
+
+fn text_slopes(weights: List<Float>, size: TextShape, text: List<Int>, starts: List<Int>, dropout: Float, seed: Int) -> List<Float>
+  desc
+    O ile zmienia się średni błąd, gdy rośnie każda z wag. Błąd liczy się z kawałków text, które zaczynają się
+    w starts i mają po window tokenów.
+
+  example
+    size = TextSize(tokens: 2, window: 2, width: 2, heads: 1, layers: 1)
+    slopes = text_slopes(zeros(86), size, [0, 1, 1], [0], 0, 1)
+    part(slopes, 84, 2) == [0.5, -0.5]
