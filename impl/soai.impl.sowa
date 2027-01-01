@@ -1,4 +1,4 @@
-fn add(a: Matrix, b: Matrix(α.rows == a.rows && α.cols == a.cols)) -> Matrix(α.rows == a.rows && α.cols == a.cols)
+fn add(a: Matrix, b: Matrix(value.rows == a.rows && value.cols == a.cols)) -> Matrix(value.rows == a.rows && value.cols == a.cols)
   xs = a.values
   ys = b.values
   count = len(xs)
@@ -9,7 +9,7 @@ fn add(a: Matrix, b: Matrix(α.rows == a.rows && α.cols == a.cols)) -> Matrix(�
     i = i + 1
   return Table(rows: a.rows, cols: a.cols, values: out)
 
-fn mean_square_error(a: Matrix, b: Matrix(α.rows == a.rows && α.cols == a.cols)) -> Float(α >= 0)
+fn mean_square_error(a: Matrix, b: Matrix(value.rows == a.rows && value.cols == a.cols)) -> Float(value >= 0)
   xs = a.values
   ys = b.values
   count = len(xs)
@@ -20,7 +20,7 @@ fn mean_square_error(a: Matrix, b: Matrix(α.rows == a.rows && α.cols == a.cols
     i = i + 1
   return total / count
 
-fn pad_edges(m: Matrix, size: Int(α >= 0)) -> Matrix(α.rows == m.rows + 2 * size && α.cols == m.cols + 2 * size)
+fn pad_edges(m: Matrix, size: Int(value >= 0)) -> Matrix(value.rows == m.rows + 2 * size && value.cols == m.cols + 2 * size)
   values = m.values
   cols = m.cols
   rows = m.rows
@@ -54,7 +54,7 @@ fn nearest(i: Int, count: Int) -> Int
     return count - 1
   return i
 
-fn correlate(m: Matrix, kernel: Matrix(α.rows <= m.rows && α.cols <= m.cols)) -> Matrix(α.rows == m.rows - kernel.rows + 1 && α.cols == m.cols - kernel.cols + 1)
+fn correlate(m: Matrix, kernel: Matrix(value.rows <= m.rows && value.cols <= m.cols)) -> Matrix(value.rows == m.rows - kernel.rows + 1 && value.cols == m.cols - kernel.cols + 1)
   rows = m.rows - kernel.rows + 1
   cols = m.cols - kernel.cols + 1
   values = m.values
@@ -88,7 +88,7 @@ fn sum_under(values: List<Float>, start: Int, cols: Int, weights: List<Float>, w
 
 // Iloczyn okien zależy od ich położenia i przesunięcia. Dla jednego przesunięcia wszystkie pary okien
 // sumują prawie te same iloczyny, więc liczy się je raz, a nie osobno dla każdej pary.
-fn window_products(m: Matrix, rows: Int(α > 0 && α <= m.rows), cols: Int(α > 0 && α <= m.cols)) -> Matrix(α.rows == α.cols && α.rows == (m.rows - rows + 1) * (m.cols - cols + 1))
+fn window_products(m: Matrix, rows: Int(value > 0 && value <= m.rows), cols: Int(value > 0 && value <= m.cols)) -> Matrix(value.rows == value.cols && value.rows == (m.rows - rows + 1) * (m.cols - cols + 1))
   tops = m.rows - rows + 1
   lefts = m.cols - cols + 1
   size = tops * lefts
@@ -189,7 +189,7 @@ fn put_products(table: List<Float>, sums: List<Float>, tops: Int, lefts: Int, do
   return out
 
 // Eliminacja Gaussa z wyborem największej liczby w kolumnie.
-fn solve(a: Matrix(α.rows == α.cols), b: List<Float>(len(α) == a.rows)) -> List<Float>(len(α) == a.rows) | SolveError
+fn solve(a: Matrix(value.rows == value.cols), b: List<Float>(len(value) == a.rows)) -> List<Float>(len(value) == a.rows) | SolveError
   count = a.rows
   width = count + 1
   // Mniejsza liczba na przekątnej to już tylko błąd zaokrągleń.
@@ -278,7 +278,7 @@ fn read_solution(table: List<Float>, width: Int) -> List<Float>
     y = y - 1
   return out
 
-fn row(m: Matrix, number: Int(α >= 0 && α < m.rows)) -> List<Float>(len(α) == m.cols)
+fn row(m: Matrix, number: Int(value >= 0 && value < m.rows)) -> List<Float>(len(value) == m.cols)
   return part(m.values, number * m.cols, m.cols)
 
 fn part(values: List<Float>, start: Int, count: Int) -> List<Float>
@@ -596,7 +596,7 @@ fn fraction_digits(x: Float, exponent: Int, powers: List<Float>) -> Int
 
 // e^x = 2^n · e^r, gdzie r jest od -0,35 do 0,35, więc wystarczy kilkanaście wyrazów szeregu.
 // Logarytm z 2 jest w dwóch częściach, żeby odejmowanie nie gubiło ostatnich cyfr.
-fn exp(x: Float(α <= 709)) -> Float(α >= 0)
+fn exp(x: Float(value <= 709)) -> Float(value >= 0)
   if x < -746
     return 0
   n = floor(x * 1.4426950408889634 + 0.5)
@@ -611,14 +611,14 @@ fn exp(x: Float(α <= 709)) -> Float(α >= 0)
     return out * two_to(n + 60) * two_to(-60)
   return out * two_to(n)
 
-fn sigmoid(x: Float) -> Float(α >= 0 && α <= 1)
+fn sigmoid(x: Float) -> Float(value >= 0 && value <= 1)
   if x > 40
     return 1
   if x < -700
     return 0
   return 1 / (1 + exp(-x))
 
-fn accuracy(predicted: List<Int>(len(α) > 0), actual: List<Int>(len(α) == len(predicted))) -> Float(α >= 0 && α <= 1)
+fn accuracy(predicted: List<Int>(len(value) > 0), actual: List<Int>(len(value) == len(predicted))) -> Float(value >= 0 && value <= 1)
   var right = 0
   var i = 0
   while i < len(actual)
@@ -627,7 +627,7 @@ fn accuracy(predicted: List<Int>(len(α) > 0), actual: List<Int>(len(α) == len(
     i = i + 1
   return to_float(right) / len(actual)
 
-fn balanced_accuracy(predicted: List<Int>(len(α) > 0), actual: List<Int>(len(α) == len(predicted))) -> Float(α >= 0 && α <= 1)
+fn balanced_accuracy(predicted: List<Int>(len(value) > 0), actual: List<Int>(len(value) == len(predicted))) -> Float(value >= 0 && value <= 1)
   var all = empty_map()
   var right = empty_map()
   var i = 0
@@ -642,7 +642,7 @@ fn balanced_accuracy(predicted: List<Int>(len(α) > 0), actual: List<Int>(len(α
     total = total + to_float(get(right, label) as Int or 0) / (get(all, label) as Int or 1)
   return total / len(all)
 
-fn nearest_rows(points: Matrix, queries: Matrix(α.cols == points.cols), count: Int(α > 0 && α <= points.rows)) -> List<List<Neighbor>>(len(α) == queries.rows)
+fn nearest_rows(points: Matrix, queries: Matrix(value.cols == points.cols), count: Int(value > 0 && value <= points.rows)) -> List<List<Neighbor>>(len(value) == queries.rows)
   directions = unit_rows(points)
   wanted = unit_rows(queries)
   cols = points.cols
@@ -727,7 +727,7 @@ fn neighbors(rows: List<Int>, similarities: List<Float>) -> List<Neighbor>
     i = i + 1
   return out
 
-fn cosine(x: Float) -> Float(α >= -1 && α <= 1)
+fn cosine(x: Float) -> Float(value >= -1 && value <= 1)
   desc Przez zaokrąglenia suma bywa odrobinę większa od 1 albo mniejsza od -1.
 
   if x > 1
@@ -794,7 +794,7 @@ type Lesson
   min_rows: Int
 type Cut = BestCut(column: Int, limit: Float, score: Float) | NoCut
 
-fn grow_forest(points: Matrix, labels: List<Int>(len(α) == points.rows), plan: ForestPlan) -> List<Tree>(len(α) == plan.trees)
+fn grow_forest(points: Matrix, labels: List<Int>(len(value) == points.rows), plan: ForestPlan) -> List<Tree>(len(value) == plan.trees)
   values = points.values
   cols = points.cols
   var orders = []
@@ -962,7 +962,7 @@ fn middle(a: Float, b: Float) -> Float
     return out
   return a
 
-fn vote(trees: List<Tree>(len(α) > 0), points: Matrix) -> List<Int>(len(α) == points.rows)
+fn vote(trees: List<Tree>(len(value) > 0), points: Matrix) -> List<Int>(len(value) == points.rows)
   var out = []
   for y in numbers_to(points.rows)
     out = out + [most_common(trees.map(tree => answer_for(tree, points, y)))]
@@ -1017,12 +1017,12 @@ fn from_list(weights: List<Float>, network: Network) -> Network
   output = Table(rows: shape.outputs, cols: shape.neurons, values: part(weights, shape.output, shape.outputs * shape.neurons))
   return Weights(hidden: hidden, hidden_bias: part(weights, shape.hidden_bias, shape.neurons), output: output, output_bias: part(weights, shape.output_bias, shape.outputs))
 
-fn new_network(inputs: Int(α > 0), neurons: Int(α > 0), outputs: Int(α > 0), seed: Int(α >= 0)) -> Network(α.hidden.rows == neurons && α.hidden.cols == inputs && α.output.rows == outputs)
+fn new_network(inputs: Int(value > 0), neurons: Int(value > 0), outputs: Int(value > 0), seed: Int(value >= 0)) -> Network(value.hidden.rows == neurons && value.hidden.cols == inputs && value.output.rows == outputs)
   hidden = random_numbers(neurons, inputs, mix(seed, 1))
   output = random_numbers(outputs, neurons, mix(seed, 2))
   return Weights(hidden: Table(rows: neurons, cols: inputs, values: hidden), hidden_bias: random_numbers(neurons, 1, mix(seed, 3)), output: Table(rows: outputs, cols: neurons, values: output), output_bias: random_numbers(outputs, 1, mix(seed, 4)))
 
-fn random_numbers(rows: Int, cols: Int, seed: Int) -> List<Float>(len(α) == rows * cols)
+fn random_numbers(rows: Int, cols: Int, seed: Int) -> List<Float>(len(value) == rows * cols)
   desc Liczby losowe z przedziału tym węższego, im więcej jest kolumn. Suma wiersza ma wtedy zawsze podobny rozmiar.
 
   reach = sqrt(3 / to_float(cols))
@@ -1035,7 +1035,7 @@ fn random_numbers(rows: Int, cols: Int, seed: Int) -> List<Float>(len(α) == row
     i = i + 1
   return out
 
-fn predict(network: Network, inputs: Matrix(α.cols == network.hidden.cols)) -> Matrix(α.rows == inputs.rows && α.cols == network.output.rows)
+fn predict(network: Network, inputs: Matrix(value.cols == network.hidden.cols)) -> Matrix(value.rows == inputs.rows && value.cols == network.output.rows)
   neurons = network.hidden.rows
   outputs = network.output.rows
   states = neuron_values(network, inputs)
@@ -1067,7 +1067,7 @@ fn neuron_values(network: Network, inputs: Matrix) -> List<Float>
 
 // Adam: speed to wygładzony kierunek poprawki, a spread to wygładzony kwadrat. Poprawka to iloraz speed i pierwiastka
 // ze spread, więc każda waga zmienia się w podobnym tempie. Dzielenie przez 1 - 0,9^n wyrównuje start od zera.
-fn train(network: Network, inputs: Matrix(α.cols == network.hidden.cols), targets: Matrix(α.rows == inputs.rows && α.cols == network.output.rows), plan: TrainingPlan) -> Network(α.hidden.rows == network.hidden.rows && α.hidden.cols == network.hidden.cols && α.output.rows == network.output.rows)
+fn train(network: Network, inputs: Matrix(value.cols == network.hidden.cols), targets: Matrix(value.rows == inputs.rows && value.cols == network.output.rows), plan: TrainingPlan) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
   shape = shape_of(network)
   start = to_list(network)
   count = len(start)
@@ -1158,7 +1158,7 @@ fn gradient(weights: List<Float>, shape: Shape, inputs: List<Float>, targets: Li
     i = i + 1
   return out
 
-fn prune(network: Network, inputs: Matrix(α.cols == network.hidden.cols), count: Int(α >= 0)) -> Network(α.hidden.rows == network.hidden.rows && α.hidden.cols == network.hidden.cols && α.output.rows == network.output.rows)
+fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), count: Int(value >= 0)) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
   weights = to_list(network)
   effects = weight_effects(network, inputs)
   var out = zeros(len(weights))

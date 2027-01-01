@@ -1,34 +1,34 @@
 // Przypadki brzegowe i porównanie szybkich sum z liczeniem wprost.
 
-fn add(a: Matrix, b: Matrix(α.rows == a.rows && α.cols == a.cols)) -> Matrix(α.rows == a.rows && α.cols == a.cols)
+fn add(a: Matrix, b: Matrix(value.rows == a.rows && value.cols == a.cols)) -> Matrix(value.rows == a.rows && value.cols == a.cols)
   example add(Table(rows: 2, cols: 1, values: [0.5, -1]), Table(rows: 2, cols: 1, values: [0.25, 1])) == Table(rows: 2, cols: 1, values: [0.75, 0])
 
-fn mean_square_error(a: Matrix, b: Matrix(α.rows == a.rows && α.cols == a.cols)) -> Float(α >= 0)
+fn mean_square_error(a: Matrix, b: Matrix(value.rows == a.rows && value.cols == a.cols)) -> Float(value >= 0)
   example mean_square_error(Table(rows: 2, cols: 1, values: [3, 3]), Table(rows: 2, cols: 1, values: [3, 3])) == 0
 
-fn pad_edges(m: Matrix, size: Int(α >= 0)) -> Matrix(α.rows == m.rows + 2 * size && α.cols == m.cols + 2 * size)
+fn pad_edges(m: Matrix, size: Int(value >= 0)) -> Matrix(value.rows == m.rows + 2 * size && value.cols == m.cols + 2 * size)
   example pad_edges(Table(rows: 2, cols: 2, values: [1, 2, 3, 4]), 0).values == [1, 2, 3, 4]
   example pad_edges(Table(rows: 2, cols: 1, values: [1, 2]), 2).values == [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
 
-fn correlate(m: Matrix, kernel: Matrix(α.rows <= m.rows && α.cols <= m.cols)) -> Matrix(α.rows == m.rows - kernel.rows + 1 && α.cols == m.cols - kernel.cols + 1)
+fn correlate(m: Matrix, kernel: Matrix(value.rows <= m.rows && value.cols <= m.cols)) -> Matrix(value.rows == m.rows - kernel.rows + 1 && value.cols == m.cols - kernel.cols + 1)
   example correlate(sample(), Table(rows: 1, cols: 1, values: [1])) == sample()
   example correlate(sample(), sample()).values == [91]
   example correlate(sample(), Table(rows: 2, cols: 2, values: [1, 0, 0, 10])).values == [51, 62]
 
-fn window_products(m: Matrix, rows: Int(α > 0 && α <= m.rows), cols: Int(α > 0 && α <= m.cols)) -> Matrix(α.rows == α.cols && α.rows == (m.rows - rows + 1) * (m.cols - cols + 1))
+fn window_products(m: Matrix, rows: Int(value > 0 && value <= m.rows), cols: Int(value > 0 && value <= m.cols)) -> Matrix(value.rows == value.cols && value.rows == (m.rows - rows + 1) * (m.cols - cols + 1))
   example window_products(sample(), 2, 3).values == [91]
   example window_products(sample(), 1, 1).values == slow_products(sample(), 1, 1)
   example window_products(sample(), 2, 1).values == slow_products(sample(), 2, 1)
   example window_products(numbers(7, 9), 4, 5).values == slow_products(numbers(7, 9), 4, 5)
   example window_products(numbers(6, 4), 3, 2).values == slow_products(numbers(6, 4), 3, 2)
 
-fn solve(a: Matrix(α.rows == α.cols), b: List<Float>(len(α) == a.rows)) -> List<Float>(len(α) == a.rows) | SolveError
+fn solve(a: Matrix(value.rows == value.cols), b: List<Float>(len(value) == a.rows)) -> List<Float>(len(value) == a.rows) | SolveError
   example solve(Table(rows: 1, cols: 1, values: [4]), [2]) == [0.5]
   example solve(Table(rows: 1, cols: 1, values: [0]), [2]) == NoSingleSolution
   example solve(Table(rows: 2, cols: 2, values: [0, 2, 4, 0]), [6, 8]) == [2, 3]
   example solve(Table(rows: 3, cols: 3, values: [2, 1, 1, 1, 3, 2, 1, 0, 0]), [7, 13, 1]) == [1, 2, 3]
 
-fn row(m: Matrix, number: Int(α >= 0 && α < m.rows)) -> List<Float>(len(α) == m.cols)
+fn row(m: Matrix, number: Int(value >= 0 && value < m.rows)) -> List<Float>(len(value) == m.cols)
   example row(sample(), 0) == [1, 2, 3]
 
 fn read_npy(file: Bytes) -> Matrix | NumpyError
@@ -114,7 +114,7 @@ fn write_npy(m: Matrix) -> Bytes
   example slice(write_npy(column([0])), 128, 136) == bytes([0, 0, 0, 0, 0, 0, 0, 0])
   example read_npy(write_npy(Table(rows: 3, cols: 1, values: [exp(-744), -exp(-720), exp(709)]))) == Table(rows: 3, cols: 1, values: [exp(-744), -exp(-720), exp(709)])
 
-fn exp(x: Float(α <= 709)) -> Float(α >= 0)
+fn exp(x: Float(value <= 709)) -> Float(value >= 0)
   example abs(exp(-1) - 0.36787944117144233) < 0.0000000000000001
   example abs(exp(709) / exp(708) - exp(1)) < 0.000000000000001
   example exp(-744) > 0
@@ -125,27 +125,27 @@ fn exp(x: Float(α <= 709)) -> Float(α >= 0)
   example exp(-745.133) == two_to(-1074)
   example exp(-746) == 0
 
-fn sigmoid(x: Float) -> Float(α >= 0 && α <= 1)
+fn sigmoid(x: Float) -> Float(value >= 0 && value <= 1)
   example abs(sigmoid(2) + sigmoid(-2) - 1) < 0.000000000000001
   example sigmoid(1000) == 1
   example sigmoid(-1000) == 0
 
-fn accuracy(predicted: List<Int>(len(α) > 0), actual: List<Int>(len(α) == len(predicted))) -> Float(α >= 0 && α <= 1)
+fn accuracy(predicted: List<Int>(len(value) > 0), actual: List<Int>(len(value) == len(predicted))) -> Float(value >= 0 && value <= 1)
   example accuracy([3], [3]) == 1
   example accuracy([1, 2], [2, 1]) == 0
 
-fn balanced_accuracy(predicted: List<Int>(len(α) > 0), actual: List<Int>(len(α) == len(predicted))) -> Float(α >= 0 && α <= 1)
+fn balanced_accuracy(predicted: List<Int>(len(value) > 0), actual: List<Int>(len(value) == len(predicted))) -> Float(value >= 0 && value <= 1)
   example balanced_accuracy([1, 1, 2, 9], [1, 1, 2, 2]) == 0.75
   example balanced_accuracy([5], [4]) == 0
 
-fn nearest_rows(points: Matrix, queries: Matrix(α.cols == points.cols), count: Int(α > 0 && α <= points.rows)) -> List<List<Neighbor>>(len(α) == queries.rows)
+fn nearest_rows(points: Matrix, queries: Matrix(value.cols == points.cols), count: Int(value > 0 && value <= points.rows)) -> List<List<Neighbor>>(len(value) == queries.rows)
   example row_numbers(nearest_rows(numbers(9, 7), numbers(3, 7), 4)) == slow_nearest(numbers(9, 7), numbers(3, 7), 4)
   example row_numbers(nearest_rows(numbers(9, 7), numbers(3, 7), 9)) == slow_nearest(numbers(9, 7), numbers(3, 7), 9)
   example row_numbers(nearest_rows(column([-1, 1, 2, 3]), column([1]), 2)) == [[1, 2]]
   example nearest_rows(Table(rows: 1, cols: 2, values: [0, 0]), Table(rows: 1, cols: 2, values: [3, 4]), 1) == [[Neighbor(row: 0, similarity: 0)]]
   example nearest_rows(Table(rows: 1, cols: 1, values: [-2]), Table(rows: 1, cols: 1, values: [3]), 1) == [[Neighbor(row: 0, similarity: -1)]]
 
-fn grow_forest(points: Matrix, labels: List<Int>(len(α) == points.rows), plan: ForestPlan) -> List<Tree>(len(α) == plan.trees)
+fn grow_forest(points: Matrix, labels: List<Int>(len(value) == points.rows), plan: ForestPlan) -> List<Tree>(len(value) == plan.trees)
   example grow_forest(sample(), [4, 4], ForestPlan(trees: 2, depth: 5, min_rows: 1, seed: 0)) == [Leaf(label: 4), Leaf(label: 4)]
   // Inne losowanie zmieniłoby wyniki programów, więc las dla jednego seed jest tu zapisany.
   example
@@ -183,7 +183,7 @@ test Z czterech kolumn pytanie sprawdza dwie, więc najlepsza trafia się w co d
   best = len(forest.filter(tree => asks_first(tree)))
   best > 160 && best < 240
 
-fn vote(trees: List<Tree>(len(α) > 0), points: Matrix) -> List<Int>(len(α) == points.rows)
+fn vote(trees: List<Tree>(len(value) > 0), points: Matrix) -> List<Int>(len(value) == points.rows)
   example vote([Leaf(label: 3), Leaf(label: 8), Leaf(label: 8)], sample()) == [8, 8]
   example vote([Leaf(label: 3), Leaf(label: 8)], sample()) == [3, 3]
   // Przykład z README: dwa nowe wiersze po czterech znanych.
@@ -193,17 +193,17 @@ fn vote(trees: List<Tree>(len(α) > 0), points: Matrix) -> List<Int>(len(α) == 
   example vote([Split(column: 3, limit: 0, low: Leaf(label: 1), high: Leaf(label: 2))], sample()) == [1, 1]
   example vote([Split(column: 99, limit: 0, low: Leaf(label: 1), high: Leaf(label: 2))], sample()) == [1, 1]
 
-fn new_network(inputs: Int(α > 0), neurons: Int(α > 0), outputs: Int(α > 0), seed: Int(α >= 0)) -> Network(α.hidden.rows == neurons && α.hidden.cols == inputs && α.output.rows == outputs)
+fn new_network(inputs: Int(value > 0), neurons: Int(value > 0), outputs: Int(value > 0), seed: Int(value >= 0)) -> Network(value.hidden.rows == neurons && value.hidden.cols == inputs && value.output.rows == outputs)
   example new_network(3, 2, 1, 7) == new_network(3, 2, 1, 7)
   // Inne losowanie zmieniłoby wyniki programów, więc liczby dla jednego seed są tu zapisane.
   example rounded(new_network(2, 1, 1, 7)) == [-1.010176787, -0.251387771, 0.440171827, 1.237833865, -0.35749021]
   example new_network(3, 2, 1, 7) != new_network(3, 2, 1, 8)
   example new_network(300, 2, 1, 7).hidden.values.filter(w => abs(w) > 0.1) == []
 
-fn predict(network: Network, inputs: Matrix(α.cols == network.hidden.cols)) -> Matrix(α.rows == inputs.rows && α.cols == network.output.rows)
+fn predict(network: Network, inputs: Matrix(value.cols == network.hidden.cols)) -> Matrix(value.rows == inputs.rows && value.cols == network.output.rows)
   example predict(small_network(), Table(rows: 2, cols: 2, values: [0, 0, 1, 1])).values.map(v => round(v, 2)) == [2, -1, 2, -1]
 
-fn train(network: Network, inputs: Matrix(α.cols == network.hidden.cols), targets: Matrix(α.rows == inputs.rows && α.cols == network.output.rows), plan: TrainingPlan) -> Network(α.hidden.rows == network.hidden.rows && α.hidden.cols == network.hidden.cols && α.output.rows == network.output.rows)
+fn train(network: Network, inputs: Matrix(value.cols == network.hidden.cols), targets: Matrix(value.rows == inputs.rows && value.cols == network.output.rows), plan: TrainingPlan) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
   example train(small_network(), sample_inputs(), sample_targets(), TrainingPlan(epochs: 20, batch: 2, rate: 0.1, seed: 1)).hidden.values.filter(w => w == 0) == [0]
   // Wartości z NumPy, w którym ta sama nauka jest napisana osobno.
   example
@@ -219,7 +219,7 @@ fn train(network: Network, inputs: Matrix(α.cols == network.hidden.cols), targe
     rounded(trained) == [0.198528672, -0.720003164, 0, 1.116315634, -0.107991064, 0.55376812, 1.564467856, 0.076465239, -3.676220269, 1.276461727, 0.564859909, 1.30158516]
   example mean_square_error(predict(train(small_network(), sample_inputs(), sample_targets(), TrainingPlan(epochs: 2000, batch: 2, rate: 0.03, seed: 1)), sample_inputs()), sample_targets()) < 0.01
 
-fn prune(network: Network, inputs: Matrix(α.cols == network.hidden.cols), count: Int(α >= 0)) -> Network(α.hidden.rows == network.hidden.rows && α.hidden.cols == network.hidden.cols && α.output.rows == network.output.rows)
+fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), count: Int(value >= 0)) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
   example prune(small_network(), sample_inputs(), 1000) == small_network()
   // Kolejność wag od najważniejszej policzona w NumPy.
   example rounded(prune(small_network(), spread_inputs(), 4)) == [0.5, 0, 0, 0, 0, 0, 0, 0, -4, 0, 1, 1]
@@ -227,7 +227,7 @@ fn prune(network: Network, inputs: Matrix(α.cols == network.hidden.cols), count
   example used(prune(small_network(), sample_inputs(), 0)) == 0
 
 // Funkcje pomocnicze tylko do testów.
-fn column(values: List<Float>(len(α) > 0)) -> Matrix
+fn column(values: List<Float>(len(value) > 0)) -> Matrix
   property read_npy(write_npy(column(values))) == column(values)
 
   return Table(rows: len(values), cols: 1, values: values)
@@ -358,7 +358,7 @@ fn sample() -> Matrix
 
   return Table(rows: 2, cols: 3, values: [1, 2, 3, 4, 5, 6])
 
-fn numbers(rows: Int(α > 0), cols: Int(α > 0)) -> Matrix(α.rows == rows && α.cols == cols)
+fn numbers(rows: Int(value > 0), cols: Int(value > 0)) -> Matrix(value.rows == rows && value.cols == cols)
   desc Tablica małych liczb całkowitych bez widocznego wzoru.
 
   var values = []
