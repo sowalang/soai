@@ -1493,53 +1493,148 @@ fn gradient(weights: List<Float>, shape: Shape, inputs: List<Float>, targets: Li
     network = Weights(hidden: Table(rows: 2, cols: 2, values: [0.5, -0.5, 0, 1]), hidden_bias: [0, 0.3], output: Table(rows: 2, cols: 2, values: [2, 0.001, -4, 0.001]), output_bias: [1, 1])
     slopes = gradient(to_list(network), shape_of(network), [0, 0, 0, 1, 1, 0, 1, 1], [0, 1, 1, 0, 1, 0, 2, -1], [1, 2, 0, 3], 1, 5)
     slopes.map(slope => round(slope, 9)) == [0.661642437, -0.000130972, -0.000019776, 0.000000088, 1.661546697, -0.000019682, 0.591982981, 0.621765583, -0.64210848, -0.667811144, 1.082284461, -1.162634202]
+  example
+    // Siedem wierszy, więc cztery dodane naraz i trzy osobno.
+    network = Weights(hidden: Table(rows: 2, cols: 2, values: [0.5, -0.5, 0, 1]), hidden_bias: [0, 0.3], output: Table(rows: 2, cols: 2, values: [2, 0.001, -4, 0.001]), output_bias: [1, 1])
+    slopes = gradient(to_list(network), shape_of(network), [0, 0, 0, 1, 1, 0, 1, 1, 2, 1, 1, 2, 0, 3, 3, 0], [0, 1, 1, 0, 1, 0, 2, -1, 0, 0, 1, 1, 3, 1, 0, 2], [5, 1, 7, 3, 0, 6, 2, 4], 1, 7)
+    slopes.map(slope => round(slope, 9)) == [2.413686562, 0.447255295, -0.000143282, -0.000010585, 1.650673754, -0.000052961, 0.75942321, 0.594579102, -0.952752454, -0.961342088, 1.035709132, -1.497827438]
+
+  rows = part_of_order(order, first, batch)
+  states = batch_states(weights, shape, inputs, rows)
+  errors = output_errors(weights, shape, states, targets, rows)
+  hidden_errors = neuron_errors(weights, shape, states, errors)
+  hidden = weighted_rows(hidden_errors, inputs, rows, shape.inputs)
+  output = weighted_rows(errors, states, numbers_to(len(rows)), shape.neurons)
+  return hidden + row_sums(hidden_errors, len(rows)) + output + row_sums(errors, len(rows))
+
+fn part_of_order(order: List<Int>, first: Int, batch: Int) -> List<Int>
+  desc Numery wierszy jednej paczki. Ostatnia paczka może być krótsza.
+
+  example part_of_order([4, 2, 3, 0, 1], 3, 3) == [0, 1]
+
+  last = min(first + batch, len(order))
+  var out = []
+  var i = first
+  while i < last
+    out = out + [at(order, i)]
+    i = i + 1
+  return out
+
+// Pętle niżej tylko dopisują do listy, więc Sowa dzieli je między rdzenie. Każda waga dostaje poprawki z wierszy
+// paczki zawsze w tej samej kolejności, więc wynik nie zależy od liczby rdzeni.
+fn batch_states(weights: List<Float>, shape: Shape, inputs: List<Float>, rows: List<Int>) -> List<Float>
+  desc Wartości neuronów ukrytych dla pierwszego wiersza paczki, potem dla drugiego i tak dalej.
 
   cols = shape.inputs
   neurons = shape.neurons
-  outputs = shape.outputs
   hidden_bias = shape.hidden_bias
+  count = len(rows) * neurons
+  var out = []
+  var i = 0
+  while i < count
+    n = i % neurons
+    out = out + [sigmoid(at(weights, hidden_bias + n) + dot(weights, n * cols, inputs, at(rows, i / neurons) * cols, cols))]
+    i = i + 1
+  return out
+
+fn output_errors(weights: List<Float>, shape: Shape, states: List<Float>, targets: List<Float>, rows: List<Int>) -> List<Float>
+  desc O ile zmienia się średni kwadrat błędu, gdy rośnie wyjście. Pierwsze wyjście dla każdego wiersza paczki, potem drugie.
+
+  neurons = shape.neurons
+  outputs = shape.outputs
+  count = len(rows)
+  scale = 2 / to_float(count * outputs)
+  total = count * outputs
+  var out = []
+  var i = 0
+  while i < total
+    o = i / count
+    row = i % count
+    guess = at(weights, shape.output_bias + o) + dot(weights, shape.output + o * neurons, states, row * neurons, neurons)
+    out = out + [scale * (guess - at(targets, at(rows, row) * outputs + o))]
+    i = i + 1
+  return out
+
+fn neuron_errors(weights: List<Float>, shape: Shape, states: List<Float>, errors: List<Float>) -> List<Float>
+  desc To samo dla neuronów ukrytych, przed sigmoidą. Pierwszy neuron dla każdego wiersza paczki, potem drugi.
+
+  neurons = shape.neurons
+  outputs = shape.outputs
   output = shape.output
-  output_bias = shape.output_bias
-  var last = first + batch
-  if last > len(order)
-    last = len(order)
-  scale = 2 / to_float((last - first) * outputs)
-  var out = zeros(len(weights))
-  var states = zeros(neurons)
-  var errors = zeros(outputs)
-  var i = first
-  while i < last
-    input = at(order, i) * cols
-    var n = 0
-    while n < neurons
-      states = replace_at(states, n, sigmoid(at(weights, hidden_bias + n) + dot(weights, n * cols, inputs, input, cols)))
-      n = n + 1
+  count = len(states) / neurons
+  total = len(states)
+  var out = []
+  var i = 0
+  while i < total
+    n = i / count
+    row = i % count
+    var error = 0.0
     var o = 0
     while o < outputs
-      weight = output + o * neurons
-      error = scale * (at(weights, output_bias + o) + dot(weights, weight, states, 0, neurons) - at(targets, at(order, i) * outputs + o))
-      errors = replace_at(errors, o, error)
-      out = replace_at(out, output_bias + o, at(out, output_bias + o) + error)
-      n = 0
-      while n < neurons
-        out = replace_at(out, weight + n, at(out, weight + n) + error * at(states, n))
-        n = n + 1
+      error = error + at(errors, o * count + row) * at(weights, output + o * neurons + n)
       o = o + 1
-    n = 0
-    while n < neurons
-      var error = 0.0
-      o = 0
-      while o < outputs
-        error = error + at(errors, o) * at(weights, output + o * neurons + n)
-        o = o + 1
-      error = error * at(states, n) * (1 - at(states, n))
-      out = replace_at(out, hidden_bias + n, at(out, hidden_bias + n) + error)
-      var x = 0
-      while x < cols
-        out = replace_at(out, n * cols + x, at(out, n * cols + x) + error * at(inputs, input + x))
-        x = x + 1
-      n = n + 1
+    state = at(states, row * neurons + n)
+    out = out + [error * state * (1 - state)]
     i = i + 1
+  return out
+
+fn weighted_rows(errors: List<Float>, values: List<Float>, rows: List<Int>, cols: Int) -> List<Float>
+  desc Suma wierszy z values pomnożonych przez kolejne błędy. Każde len(rows) błędów daje osobną sumę.
+
+  example weighted_rows([1, 10, 0, 2], [1, 2, 3, 4, 5, 6], [2, 0], 2) == [15, 26, 2, 4]
+
+  count = len(errors) / len(rows)
+  var out = []
+  var i = 0
+  while i < count
+    out = out + weighted_sum(errors, i * len(rows), values, rows, cols)
+    i = i + 1
+  return out
+
+fn weighted_sum(errors: List<Float>, start: Int, values: List<Float>, rows: List<Int>, cols: Int) -> List<Float>
+  desc Jedna z tych sum. Dodaje po cztery wiersze naraz, bo wtedy rzadziej czyta i zapisuje wynik.
+
+  example weighted_sum([7, 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000], 1, [1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 1, 2, 3, 4, 5, 6, 7, 8], 1) == [987654321]
+
+  count = len(rows)
+  var out = zeros(cols)
+  var i = 0
+  while i + 3 < count
+    a = at(rows, i) * cols
+    b = at(rows, i + 1) * cols
+    c = at(rows, i + 2) * cols
+    d = at(rows, i + 3) * cols
+    a_error = at(errors, start + i)
+    b_error = at(errors, start + i + 1)
+    c_error = at(errors, start + i + 2)
+    d_error = at(errors, start + i + 3)
+    var x = 0
+    while x < cols
+      out = replace_at(out, x, at(out, x) + a_error * at(values, a + x) + b_error * at(values, b + x) + c_error * at(values, c + x) + d_error * at(values, d + x))
+      x = x + 1
+    i = i + 4
+  while i < count
+    first = at(rows, i) * cols
+    error = at(errors, start + i)
+    var x = 0
+    while x < cols
+      out = replace_at(out, x, at(out, x) + error * at(values, first + x))
+      x = x + 1
+    i = i + 1
+  return out
+
+fn row_sums(values: List<Float>, cols: Int) -> List<Float>
+  desc Suma każdych cols kolejnych liczb.
+
+  example row_sums([1, 2, 3, 4, 5, 6], 2) == [3, 7, 11]
+
+  var out = []
+  var total = 0.0
+  for i in numbers_to(len(values))
+    total = total + at(values, i)
+    if i % cols == cols - 1
+      out = out + [total]
+      total = 0.0
   return out
 
 fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), count: Int(value >= 0)) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
