@@ -24,11 +24,24 @@ forest = soai.grow_forest(points, [5, 5, 7, 7], plan)
 soai.vote(forest, soai.Table(rows: 2, cols: 1, values: [0, 10]))   // [5, 7]
 ```
 
+Sieć wytrenowana w PyTorchu działa bez Pythona. Wagi czyta `read_pth`, a każda warstwa to jedna funkcja. Tak wygląda początek małej sieci splotowej, gdzie `file` to zawartość pliku `.pth`, a `images` to szare obrazy:
+
+```
+weights = try soai.read_pth(file, "0.weight")
+bias = try soai.read_pth(file, "0.bias")
+kernels = soai.Pictures(channels: 1, height: 3, width: 3, pixels: weights)
+maps = soai.convolve(images, kernels, bias.values)
+smaller = soai.max_pool(maps with pixels: soai.relu(maps.pixels), 2)
+```
+
 ## Co umie
 
 | Do czego | Funkcje |
 |---|---|
-| Sieć neuronowa | `new_network`, `train`, `predict`, `prune` |
+| Uczenie sieci | `new_network`, `train`, `predict`, `prune` |
+| Gotowa sieć z PyTorcha, warstwa po warstwie | `read_pth`, `convolve`, `max_pool`, `relu`, `dense` |
+| Klasy i prawdopodobieństwa | `softmax`, `largest_columns`, `one_hot` |
+| Liczby losowe, za każdym razem te same | `random_numbers` |
 | Las losowy | `grow_forest`, `vote` |
 | Podobne wiersze | `nearest_rows` |
 | Ocena odpowiedzi | `accuracy`, `balanced_accuracy`, `mean_square_error` |
@@ -38,14 +51,16 @@ soai.vote(forest, soai.Table(rows: 2, cols: 1, values: [0, 10]))   // [5, 7]
 
 Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). Kod jest w [impl/](impl/), a dalsze testy w [tests/](tests/).
 
-- Tablica ma wiersze i kolumny, a liczby to `Float`. Tablic o trzech i więcej wymiarach nie ma.
+- Tablica ma wiersze i kolumny, a liczby to `Float`. Tablic o trzech i więcej wymiarach nie ma. Obrazy z wieloma kanałami to `Pictures`: jeden obraz w wierszu, a obok wysokość, szerokość i liczba kanałów.
 - Rozmiary są w typach: `add` nie przyjmie tablic o różnych rozmiarach, a typ wyniku mówi, jaki on ma rozmiar.
 - `solve` oddaje `NoSingleSolution`, gdy układ nie ma dokładnie jednego rozwiązania.
 - `window_products` liczy sumy przez dodawanie i odejmowanie brzegów. Dla liczb całkowitych, np. jasności od 0 do 255, wynik jest dokładny, a dla ułamków ma mały błąd zaokrągleń.
-- Sieć ma jedną warstwę ukrytą z sigmoidą i zgaduje liczby, a nie klasy. Uczy się metodą Adam, na jednym rdzeniu procesora i bez karty graficznej.
+- `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na jednym rdzeniu procesora i bez karty graficznej.
+- Sieci splotowej biblioteka nie nauczy, ale policzy odpowiedzi gotowej. `convolve` przesuwa kernel co jeden piksel i dopełnia brzegi zerami tak, że rozmiar się nie zmienia (w PyTorchu `padding="same"`). Obrazy liczy równolegle.
+- `read_pth` czyta `state_dict` zapisany przez `torch.save`, po jednej tablicy. Niczego z pliku nie uruchamia. Nie czyta całych modeli, plików sprzed PyTorcha 1.6, tablic transponowanych ani `bfloat16`.
 - Losowanie zależy od podanego `seed`, więc ten sam program daje zawsze ten sam las i tę samą sieć.
 - `nearest_rows` porównuje każde zapytanie ze wszystkimi wierszami, bez przybliżeń. Zapytania liczy równolegle.
-- `read_npy` i `read_npz` nie czytają plików z `numpy.savez_compressed`, tablic zapisanych kolumnami, liczb `float16`, napisów, NaN ani nieskończoności. Mówią wtedy, co jest nie tak, przez `NotSupported`. `write_npy` zapisuje `float64`.
+- `read_npy` i `read_npz` nie czytają plików z `numpy.savez_compressed`, tablic zapisanych kolumnami, napisów, NaN ani nieskończoności. Mówią wtedy, co jest nie tak, przez `NotSupported`. `write_npy` zapisuje `float64`.
 - Funkcje powstają przy rozwiązywaniu kolejnych zadań z olimpiad AI. Programy, które ich używają, są w [soai-examples](https://github.com/sowalang/soai-examples).
 - Biblioteka ma same czyste funkcje. Nie czyta plików i nie łączy się z siecią.
 

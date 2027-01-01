@@ -349,6 +349,7 @@ fn number_format(name: String) -> NumberFormat | NumpyError
   desc Nazwa z NumPy to kolejność bajtów, rodzaj i liczba bajtów, np. "<f8". Litera b to wartość logiczna.
 
   match name
+    "<f2" => return NumberFormat(kind: Fraction, size: 2)
     "<f4" => return NumberFormat(kind: Fraction, size: 4)
     "<f8" => return NumberFormat(kind: Fraction, size: 8)
     "|b1" => return NumberFormat(kind: Unsigned, size: 1)
@@ -370,21 +371,30 @@ fn read_shape(text: String, most: Int) -> List<Int> | NumpyError
   example read_shape("5,", 100) == [5, 1]
   example read_shape("", 100) == [1, 1]
 
+  var sizes = []
+  for piece in split(text, ",")
+    if trim(piece) != ""
+      sizes = sizes + [parse_int(trim(piece)) as Int or return NotNumpy]
+  return rows_and_cols(sizes, most)
+
+fn rows_and_cols(sizes: List<Int>, most: Int) -> List<Int> | NumpyError
+  desc Pierwszy wymiar to wiersze, a pozostałe razem to kolumny.
+
+  example rows_and_cols([5, 2, 3], 100) == [5, 6]
+
   var rows = 1
   var cols = 1
   var number = 0
-  for piece in split(text, ",")
-    if trim(piece) != ""
-      size = parse_int(trim(piece)) as Int or return NotNumpy
-      if size == 0
-        return NotSupported(reason: "nie ma w niej żadnej liczby")
-      if size < 0 || size > most || cols > most
-        return NotNumpy
-      if number == 0
-        rows = size
-      else
-        cols = cols * size
-      number = number + 1
+  for size in sizes
+    if size == 0
+      return NotSupported(reason: "nie ma w niej żadnej liczby")
+    if size < 0 || size > most || cols > most
+      return NotNumpy
+    if number == 0
+      rows = size
+    else
+      cols = cols * size
+    number = number + 1
   if cols > most
     return NotNumpy
   return [rows, cols]
@@ -392,12 +402,15 @@ fn read_shape(text: String, most: Int) -> List<Int> | NumpyError
 fn all_finite(file: Bytes, start: Int, size: Int) -> Bool
   desc NaN i nieskończoność mają w ułamku same jedynki w bitach wykładnika.
 
-  var lowest = 128
+  // Dwa najważniejsze bajty bez znaku. W krótszym zapisie wykładnik jest krótszy, więc jedynek jest mniej.
+  var lowest = 31744
+  if size == 4
+    lowest = 32640
   if size == 8
-    lowest = 240
+    lowest = 32752
   var i = start + size - 1
   while i < len(file)
-    if at(file, i) % 128 == 127 && at(file, i - 1) >= lowest
+    if at(file, i) % 128 * 256 + at(file, i - 1) >= lowest
       return false
     i = i + size
   return true
@@ -405,6 +418,8 @@ fn all_finite(file: Bytes, start: Int, size: Int) -> Bool
 fn read_numbers(data: Bytes, format: NumberFormat) -> List<Float>
   match format.kind
     Fraction =>
+      if format.size == 2
+        return tiny_fractions(data)
       if format.size == 4
         return short_fractions(data)
       return long_fractions(data)
@@ -432,6 +447,22 @@ fn whole_number(data: Bytes, start: Int, size: Int, signed: Bool) -> Float
   if signed && at(data, start + size - 1) >= 128
     return to_float(number - shift_left(1, 8 * size))
   return to_float(number)
+
+fn tiny_fractions(data: Bytes) -> List<Float>
+  powers = powers_of_two(-15, 15)
+  var out = []
+  var i = 0
+  while i < len(data)
+    out = out + [tiny_fraction(data, i, powers)]
+    i = i + 2
+  return out
+
+fn tiny_fraction(data: Bytes, start: Int, powers: List<Float>) -> Float
+  desc Dwa bajty: znak, 5 bitów wykładnika i 10 bitów ułamka.
+
+  high = at(data, start + 1)
+  digits = at(data, start) + 256 * (high % 4)
+  return signed_fraction(to_float(digits) / 1024, high % 128 / 4, high >= 128, powers)
 
 fn short_fractions(data: Bytes) -> List<Float>
   powers = powers_of_two(-127, 127)
@@ -503,26 +534,53 @@ fn two_to(n: Int) -> Float
       base = base * base
   return out
 
-// Spis plików w archiwum stoi na jego końcu. Każda pozycja ma 46 bajtów, nazwę i dwa dodatki, a w niej miejsce pliku.
 fn read_npz(file: Bytes, name: String) -> Matrix | NumpyError
+  match zip_file(file, name + ".npy", false)
+    Bytes array => return read_npy(array)
+    NoFile => return NoArray(name: name)
+    BadZip => return NotNumpy
+    NotSupported e => return e
+
+type ZipError = BadZip | NoFile
+
+// Spis plików w archiwum stoi na jego końcu. Każda pozycja ma 46 bajtów, nazwę i dwa dodatki, a w niej miejsce pliku.
+fn zip_file(file: Bytes, name: String, in_folder: Bool) -> Bytes | ZipError | NotSupported
+  desc Jeden plik z archiwum ZIP. Gdy in_folder, name to nazwa bez pierwszego katalogu, a on może być dowolny.
+
   end = find_end(file)
   if end < 0
-    return NotNumpy
+    return BadZip
   var entry = whole(file, end + 16, 4)
   var left = whole(file, end + 10, 2)
   while left > 0
     if entry + 46 > end || whole(file, entry, 4) != 33639248
-      return NotNumpy
-    name_size = whole(file, entry + 28, 2)
-    if entry + 46 + name_size > end
-      return NotNumpy
-    if slice(file, entry + 46, entry + 46 + name_size) == to_bytes(name + ".npy")
+      return BadZip
+    name_end = entry + 46 + whole(file, entry + 28, 2)
+    if name_end > end
+      return BadZip
+    var start = entry + 46
+    if in_folder
+      start = after_slash(file, start, name_end)
+    if slice(file, start, name_end) == to_bytes(name)
       if whole(file, entry + 10, 2) != 0
         return NotSupported(reason: "plik jest skompresowany")
-      return read_npy(try stored_file(file, whole(file, entry + 42, 4), whole(file, entry + 20, 4)))
-    entry = entry + 46 + name_size + whole(file, entry + 30, 2) + whole(file, entry + 32, 2)
+      return stored_file(file, whole(file, entry + 42, 4), whole(file, entry + 20, 4))
+    entry = name_end + whole(file, entry + 30, 2) + whole(file, entry + 32, 2)
     left = left - 1
-  return NoArray(name: name)
+  return NoFile
+
+fn after_slash(file: Bytes, start: Int, end: Int) -> Int
+  desc Miejsce za pierwszym znakiem / między start i end, a gdy go nie ma, end.
+
+  example after_slash(to_bytes("ab/c/d"), 0, 6) == 3
+  example after_slash(to_bytes("ab/c/d"), 0, 2) == 2
+
+  var i = start
+  while i < end
+    i = i + 1
+    if at(file, i - 1) == 47
+      return i
+  return end
 
 fn find_end(file: Bytes) -> Int
   desc Gdzie zaczyna się koniec archiwum, albo -1. Po nim może być już tylko komentarz do 65535 bajtów.
@@ -537,15 +595,274 @@ fn find_end(file: Bytes) -> Int
     i = i - 1
   return -1
 
-fn stored_file(file: Bytes, start: Int, size: Int) -> Bytes | NumpyError
+fn stored_file(file: Bytes, start: Int, size: Int) -> Bytes | ZipError
   desc Plik z archiwum. Stoi przed nim drugi nagłówek: 30 bajtów, nazwa i dodatek.
 
   if start + 30 > len(file) || whole(file, start, 4) != 67324752
-    return NotNumpy
+    return BadZip
   data = start + 30 + whole(file, start + 26, 2) + whole(file, start + 28, 2)
   if data + size > len(file)
-    return NotNumpy
+    return BadZip
   return slice(file, data, data + size)
+
+// Plik .pth to archiwum ZIP. Same liczby są w nim w plikach data/0, data/1 i tak dalej, a data.pkl mówi, która tablica
+// gdzie leży. Ten spis to program dla maszyny ze stosem. Python może w nim wywołać dowolną funkcję, a tutaj maszyna
+// zna tylko polecenia, które opisują tablice, i niczego nie wywołuje.
+type Item = Number(number: Int) | Words(text: String) | Group(items: List<Item>) | PythonName(name: String) | Mark | Other
+  | Tensor(numbers: String, file: String, start: Int, sizes: List<Int>, steps: List<Int>)
+
+fn read_pth(file: Bytes, name: String) -> Matrix | TorchError | NoArray | NotSupported
+  tensor = try find_tensor(try torch_file(file, "data.pkl"), name)
+  if zip_file(file, "byteorder", true) == to_bytes("big")
+    return NotSupported(reason: "bajty liczb są zapisane od najważniejszego")
+  format = try storage_format(tensor.numbers)
+  numbers = try torch_file(file, "data/" + tensor.file)
+  match rows_and_cols(tensor.sizes, len(numbers))
+    NotSupported e => return e
+    NumpyError => return NotTorch
+    List shape =>
+      start = tensor.start * format.size
+      end = start + at(shape, 0) * at(shape, 1) * format.size
+      if start < 0 || end > len(numbers)
+        return NotTorch
+      if not in_order(tensor.sizes, tensor.steps)
+        return NotSupported(reason: "liczby nie leżą w niej po kolei")
+      values = slice(numbers, start, end)
+      if format.kind == Fraction && not all_finite(values, 0, format.size)
+        return NotSupported(reason: "jest w niej NaN albo nieskończoność")
+      return Table(rows: at(shape, 0), cols: at(shape, 1), values: read_numbers(values, format))
+
+fn torch_file(file: Bytes, name: String) -> Bytes | TorchError | NotSupported
+  match zip_file(file, name, true)
+    Bytes content => return content
+    ZipError => return NotTorch
+    NotSupported e => return e
+
+fn storage_format(name: String) -> NumberFormat | NotSupported
+  desc Rodzaj liczb według nazwy z PyTorcha.
+
+  match name
+    "torch HalfStorage" => return NumberFormat(kind: Fraction, size: 2)
+    "torch FloatStorage" => return NumberFormat(kind: Fraction, size: 4)
+    "torch DoubleStorage" => return NumberFormat(kind: Fraction, size: 8)
+    "torch BoolStorage" => return NumberFormat(kind: Unsigned, size: 1)
+    "torch ByteStorage" => return NumberFormat(kind: Unsigned, size: 1)
+    "torch CharStorage" => return NumberFormat(kind: Signed, size: 1)
+    "torch ShortStorage" => return NumberFormat(kind: Signed, size: 2)
+    "torch IntStorage" => return NumberFormat(kind: Signed, size: 4)
+    "torch LongStorage" => return NumberFormat(kind: Signed, size: 8)
+    _ => return NotSupported(reason: "typ danych " + name)
+
+fn in_order(sizes: List<Int>, steps: List<Int>) -> Bool
+  desc
+    Czy liczby leżą po kolei. steps mówi, co ile liczb leżą sąsiednie miejsca w każdym wymiarze.
+    Przy wymiarze 1 nie ma sąsiadów, więc krok nic nie znaczy.
+
+  example in_order([2, 3], [3, 1])
+  example in_order([2, 1], [1, 7])
+  example not in_order([2, 3], [1, 2])
+
+  if len(steps) != len(sizes)
+    return false
+  var expected = 1
+  var i = len(sizes) - 1
+  while i >= 0
+    if at(sizes, i) != 1 && at(steps, i) != expected
+      return false
+    expected = expected * at(sizes, i)
+    i = i - 1
+  return true
+
+// Polecenie z data.pkl: co robi, ile bajtów za nim stoi i ile rzeczy zdejmuje ze stosu. -1 to wszystkie do ostatniego Mark.
+type Action = Skip | PutMark | PutOther | PutNumber | PutWords | PutPythonName | PutGroup | Save | Load | Call | Fill
+type Command
+  action: Action
+  size: Int
+  taken: Int
+
+fn command(program: Bytes, place: Int) -> Command | NotSupported
+  desc Polecenie w miejscu place. Numery poleceń są szesnastkowe, tak jak w module pickletools.
+
+  example command(to_bytes("K0"), 0) == Command(action: PutNumber, size: 1, taken: 0)
+
+  code = to_hex(slice(program, place, place + 1))
+  match code
+    // Numer wersji.
+    "80" => return Command(action: Skip, size: 1, taken: 0)
+    // Zamienia opis miejsca, w którym są liczby, na same liczby. Tu wystarcza opis, więc zostaje na stosie.
+    "51" => return Command(action: Skip, size: 0, taken: 0)
+    // Dopisują coś do rzeczy na wierzchu stosu: pola obiektu, jeden element listy albo kilka.
+    "62" => return Command(action: Skip, size: 0, taken: 1)
+    "61" => return Command(action: Skip, size: 0, taken: 1)
+    "65" => return Command(action: Skip, size: 0, taken: -1)
+    "28" => return Command(action: PutMark, size: 0, taken: 0)
+    // None, prawda, fałsz, pusta lista i pusty słownik.
+    "4e" => return Command(action: PutOther, size: 0, taken: 0)
+    "88" => return Command(action: PutOther, size: 0, taken: 0)
+    "89" => return Command(action: PutOther, size: 0, taken: 0)
+    "5d" => return Command(action: PutOther, size: 0, taken: 0)
+    "7d" => return Command(action: PutOther, size: 0, taken: 0)
+    // Ułamek, duża liczba całkowita i nowy obiekt z klasy i parametrów.
+    "47" => return Command(action: PutOther, size: 8, taken: 0)
+    "8a" => return Command(action: PutOther, size: 1 + number_at(program, place + 1, 1), taken: 0)
+    "81" => return Command(action: PutOther, size: 0, taken: 2)
+    // Liczby całkowite.
+    "4b" => return Command(action: PutNumber, size: 1, taken: 0)
+    "4d" => return Command(action: PutNumber, size: 2, taken: 0)
+    "4a" => return Command(action: PutNumber, size: 4, taken: 0)
+    // Tekst z długością na początku i nazwa z Pythona: moduł i słowo, każde w osobnej linii.
+    "58" => return Command(action: PutWords, size: 4 + number_at(program, place + 1, 4), taken: 0)
+    "63" => return Command(action: PutPythonName, size: two_lines(program, place + 1), taken: 0)
+    // Grupa wartości w nawiasie.
+    "29" => return Command(action: PutGroup, size: 0, taken: 0)
+    "85" => return Command(action: PutGroup, size: 0, taken: 1)
+    "86" => return Command(action: PutGroup, size: 0, taken: 2)
+    "87" => return Command(action: PutGroup, size: 0, taken: 3)
+    "74" => return Command(action: PutGroup, size: 0, taken: -1)
+    // Zapamiętanie wierzchu stosu pod numerem i położenie go z powrotem.
+    "71" => return Command(action: Save, size: 1, taken: 0)
+    "72" => return Command(action: Save, size: 4, taken: 0)
+    "68" => return Command(action: Load, size: 1, taken: 0)
+    "6a" => return Command(action: Load, size: 4, taken: 0)
+    "52" => return Command(action: Call, size: 0, taken: 2)
+    // Jedna para słownika albo kilka.
+    "73" => return Command(action: Fill, size: 0, taken: 2)
+    "75" => return Command(action: Fill, size: 0, taken: -1)
+    _ => return NotSupported(reason: "polecenie pickle " + code)
+
+fn number_at(program: Bytes, start: Int, count: Int) -> Int
+  desc Liczba z count bajtów, a 0, gdy plik kończy się wcześniej.
+
+  if start + count > len(program)
+    return 0
+  return whole(program, start, count)
+
+fn two_lines(program: Bytes, start: Int) -> Int
+  desc Długość dwóch linii razem ze znakami końca linii.
+
+  example two_lines(to_bytes("ab\nc\nd"), 0) == 5
+
+  var i = start
+  var lines = 0
+  while i < len(program) && lines < 2
+    if at(program, i) == 10
+      lines = lines + 1
+    i = i + 1
+  return i - start
+
+fn find_tensor(program: Bytes, name: String) -> Tensor | TorchError | NoArray | NotSupported
+  desc Wykonuje polecenia, aż któreś wpisze do słownika tablicę o tej nazwie.
+
+  var stack = Stack(items: [], depth: 0)
+  var saved = empty_map()
+  var i = 0
+  // Kropka kończy program.
+  while i < len(program) && at(program, i) != 46
+    step = try command(program, i)
+    start = i + 1
+    i = start + step.size
+    if i > len(program)
+      return NotTorch
+    taken = try taken_items(stack, step.taken)
+    stack = stack with depth: stack.depth - len(taken)
+    // Mark tylko zaznacza początek, więc nie jest jedną z wartości.
+    items = taken.filter(item => item is not Mark)
+    if step.action == Fill
+      match value_of(items, name)
+        Tensor found => return found
+        NoArray => stack = stack
+    else if step.action == Save
+      top = try taken_items(stack, 1)
+      saved = put(saved, whole(program, start, step.size), at(top, 0))
+    else if step.action == Load
+      stack = push(stack, get(saved, whole(program, start, step.size)) as Item or return NotTorch)
+    else if step.action != Skip
+      stack = push(stack, made(step.action, slice(program, start, i), items))
+  return NoArray(name: name)
+
+type Stack
+  desc Na stosie jest pierwszych depth rzeczy z items. Reszta to miejsce po zdjętych, które następne zajmą bez kopiowania listy.
+
+  items: List<Item>
+  depth: Int
+
+fn push(stack: Stack, item: Item) -> Stack
+  if stack.depth < len(stack.items)
+    return stack with items: replace_at(stack.items, stack.depth, item), depth: stack.depth + 1
+  return stack with items: stack.items + [item], depth: stack.depth + 1
+
+fn taken_items(stack: Stack, count: Int) -> List<Item> | TorchError
+  desc Rzeczy z wierzchu stosu, od najgłębszej. Przy count -1 wszystkie od ostatniego Mark razem z nim.
+
+  var start = stack.depth - count
+  if count < 0
+    start = stack.depth - 1
+    while start >= 0 && at(stack.items, start) is not Mark
+      start = start - 1
+  if start < 0
+    return NotTorch
+  var out = []
+  while start < stack.depth
+    out = out + [at(stack.items, start)]
+    start = start + 1
+  return out
+
+fn value_of(pairs: List<Item>, name: String) -> Tensor | NoArray
+  desc Tablica, która stoi zaraz za swoją nazwą.
+
+  var i = 0
+  while i + 1 < len(pairs)
+    if at(pairs, i) == Words(text: name)
+      match at(pairs, i + 1)
+        Tensor found => return found
+        _ => return NoArray(name: name)
+    i = i + 2
+  return NoArray(name: name)
+
+fn made(action: Action, operand: Bytes, items: List<Item>) -> Item
+  desc Co polecenie kładzie na stos.
+
+  match action
+    PutMark => return Mark
+    PutNumber => return Number(number: whole(operand, 0, len(operand)))
+    PutWords => return Words(text: to_text(slice(operand, 4, len(operand))) as String or "")
+    PutPythonName => return PythonName(name: trim(join(split(to_text(operand) as String or "", "\n"), " ")))
+    PutGroup => return Group(items: items)
+    Call => return called(items)
+    _ => return Other
+
+fn called(items: List<Item>) -> Item
+  desc Wynik funkcji z Pythona. Liczą się tylko dwie, które składają tablicę, a każda inna daje Other.
+
+  match items
+    [PythonName function, Group group] =>
+      values = group.items
+      if function.name == "torch._utils _rebuild_parameter" && len(values) > 0
+        return at(values, 0)
+      if function.name == "torch._utils _rebuild_tensor_v2" && len(values) >= 4
+        return tensor(at(values, 0), at(values, 1), at(values, 2), at(values, 3))
+      return Other
+    _ => return Other
+
+fn tensor(place: Item, start: Item, sizes: Item, steps: Item) -> Item
+  desc Tablica z opisu miejsca: słowo storage, rodzaj liczb, plik, urządzenie i ile liczb jest w pliku.
+
+  match [place, start, sizes, steps]
+    [Group p, Number s, Group z, Group k] =>
+      match p.items
+        [Words, PythonName numbers, Words file, Words, Number] => return Tensor(numbers: numbers.name, file: file.text, start: s.number, sizes: all_numbers(z.items), steps: all_numbers(k.items))
+        _ => return Other
+    _ => return Other
+
+fn all_numbers(items: List<Item>) -> List<Int>
+  desc Same liczby z listy.
+
+  var out = []
+  for item in items
+    match item
+      Number n => out = out + [n.number]
+      _ => out = out + []
+  return out
 
 // Opis jest dopełniony spacjami tak, żeby liczby zaczynały się w pliku od wielokrotności 64. Tak zaleca NumPy.
 fn write_npy(m: Matrix) -> Bytes
@@ -617,6 +934,63 @@ fn sigmoid(x: Float) -> Float(value >= 0 && value <= 1)
   if x < -700
     return 0
   return 1 / (1 + exp(-x))
+
+fn softmax(m: Matrix) -> Matrix(value.rows == m.rows && value.cols == m.cols)
+  values = m.values
+  var out = []
+  var i = 0
+  while i < m.rows
+    out = out + shares(values, i * m.cols, m.cols)
+    i = i + 1
+  return m with values: out
+
+fn shares(values: List<Float>, start: Int, count: Int) -> List<Float>
+  desc Prawdopodobieństwa dla jednego wiersza. Odjęcie największej liczby nie zmienia wyniku, a {exp} nie wyjdzie poza Float.
+
+  example shares([9, 1, 1], 1, 2) == [0.5, 0.5]
+
+  most = at(values, place_of_largest(values, start, count))
+  var powers = []
+  var total = 0.0
+  var i = start
+  while i < start + count
+    power = exp(at(values, i) - most)
+    powers = powers + [power]
+    total = total + power
+    i = i + 1
+  return powers.map(power => power / total)
+
+fn place_of_largest(values: List<Float>, start: Int, count: Int) -> Int
+  desc Numer największej z count liczb od miejsca start, liczony od początku listy.
+
+  example place_of_largest([9, 1, 5, 5], 1, 3) == 2
+
+  var best = start
+  var i = start + 1
+  while i < start + count
+    if at(values, i) > at(values, best)
+      best = i
+    i = i + 1
+  return best
+
+fn largest_columns(m: Matrix) -> List<Int>(len(value) == m.rows)
+  values = m.values
+  var out = []
+  var i = 0
+  while i < m.rows
+    out = out + [place_of_largest(values, i * m.cols, m.cols) - i * m.cols]
+    i = i + 1
+  return out
+
+fn one_hot(labels: List<Int>(len(value) > 0), count: Int(value > 0)) -> Matrix(value.rows == len(labels) && value.cols == count)
+  var out = zeros(len(labels) * count)
+  var i = 0
+  while i < len(labels)
+    label = at(labels, i)
+    if label >= 0 && label < count
+      out = replace_at(out, i * count + label, 1)
+    i = i + 1
+  return Table(rows: len(labels), cols: count, values: out)
 
 fn accuracy(predicted: List<Int>(len(value) > 0), actual: List<Int>(len(value) == len(predicted))) -> Float(value >= 0 && value <= 1)
   var right = 0
@@ -748,6 +1122,16 @@ fn mix(seed: Int, number: Int) -> Int
   desc Początek osobnego ciągu losowań o podanym numerze.
 
   return next_random(next_random((seed % 1000000007 * 31 + number % 1000000007 * 69621 + 17) % 2147483646 + 1))
+
+fn random_numbers(count: Int(value >= 0), seed: Int(value >= 0)) -> List<Float(value >= 0 && value < 1)>(len(value) == count)
+  var state = mix(seed, 5)
+  var out = []
+  var i = 0
+  while i < count
+    state = next_random(state)
+    out = out + [to_float(state - 1) / 2147483646]
+    i = i + 1
+  return out
 
 fn shuffled(count: Int, seed: Int) -> List<Int>
   desc Liczby od 0 do count - 1 w losowej kolejności.
@@ -1018,11 +1402,11 @@ fn from_list(weights: List<Float>, network: Network) -> Network
   return Weights(hidden: hidden, hidden_bias: part(weights, shape.hidden_bias, shape.neurons), output: output, output_bias: part(weights, shape.output_bias, shape.outputs))
 
 fn new_network(inputs: Int(value > 0), neurons: Int(value > 0), outputs: Int(value > 0), seed: Int(value >= 0)) -> Network(value.hidden.rows == neurons && value.hidden.cols == inputs && value.output.rows == outputs)
-  hidden = random_numbers(neurons, inputs, mix(seed, 1))
-  output = random_numbers(outputs, neurons, mix(seed, 2))
-  return Weights(hidden: Table(rows: neurons, cols: inputs, values: hidden), hidden_bias: random_numbers(neurons, 1, mix(seed, 3)), output: Table(rows: outputs, cols: neurons, values: output), output_bias: random_numbers(outputs, 1, mix(seed, 4)))
+  hidden = starting_weights(neurons, inputs, mix(seed, 1))
+  output = starting_weights(outputs, neurons, mix(seed, 2))
+  return Weights(hidden: Table(rows: neurons, cols: inputs, values: hidden), hidden_bias: starting_weights(neurons, 1, mix(seed, 3)), output: Table(rows: outputs, cols: neurons, values: output), output_bias: starting_weights(outputs, 1, mix(seed, 4)))
 
-fn random_numbers(rows: Int, cols: Int, seed: Int) -> List<Float>(len(value) == rows * cols)
+fn starting_weights(rows: Int, cols: Int, seed: Int) -> List<Float>(len(value) == rows * cols)
   desc Liczby losowe z przedziału tym węższego, im więcej jest kolumn. Suma wiersza ma wtedy zawsze podobny rozmiar.
 
   reach = sqrt(3 / to_float(cols))
@@ -1227,3 +1611,85 @@ fn output_power(output: List<Float>, neuron: Int, neurons: Int) -> Float
     total = total + at(output, i) * at(output, i)
     i = i + neurons
   return sqrt(total)
+
+// Warstwy sieci splotowej.
+fn convolve(images: Images, kernels: Images(value.channels == images.channels && value.height % 2 == 1 && value.width % 2 == 1), bias: List<Float>(len(value) == kernels.pixels.rows)) -> Images(value.channels == kernels.pixels.rows && value.height == images.height && value.width == images.width && value.pixels.rows == images.pixels.rows)
+  channels = kernels.pixels.rows
+  count = images.pixels.rows * channels
+  var out = []
+  var i = 0
+  while i < count
+    out = out + filtered(images, i / channels, kernels, i % channels, at(bias, i % channels))
+    i = i + 1
+  return Pictures(channels: channels, height: images.height, width: images.width, pixels: Table(rows: images.pixels.rows, cols: channels * images.height * images.width, values: out))
+
+fn filtered(images: Images, image: Int, kernels: Images, kernel: Int, bias: Float) -> List<Float>
+  desc
+    Jeden kanał wyniku. Każda waga kernela dodaje do wyniku cały przesunięty obraz pomnożony przez siebie,
+    więc procesor liczy kilka sąsiednich liczb naraz.
+
+  height = images.height
+  width = images.width
+  pixels = images.pixels.values
+  weights = kernels.pixels.values
+  var out = zeros(height * width).map(zero => zero + bias)
+  var w = 0
+  while w < kernels.pixels.cols
+    weight = at(weights, kernel * kernels.pixels.cols + w)
+    down = w / kernels.width % kernels.height - kernels.height / 2
+    right = w % kernels.width - kernels.width / 2
+    plane = image * images.pixels.cols + w / (kernels.width * kernels.height) * height * width
+    first = max(0, -right)
+    last = min(width, width - right)
+    var y = max(0, -down)
+    while y < min(height, height - down)
+      source = plane + (y + down) * width + right
+      var x = first
+      while x < last
+        out = replace_at(out, y * width + x, at(out, y * width + x) + weight * at(pixels, source + x))
+        x = x + 1
+      y = y + 1
+    w = w + 1
+  return out
+
+fn max_pool(images: Images, size: Int(value > 0 && value <= images.height && value <= images.width)) -> Images(value.channels == images.channels && value.height == images.height / size && value.width == images.width / size && value.pixels.rows == images.pixels.rows)
+  count = images.pixels.rows * images.channels
+  var out = []
+  var i = 0
+  while i < count
+    out = out + shrunk(images.pixels.values, i * images.height * images.width, images.height / size, images.width / size, images.width, size)
+    i = i + 1
+  return Pictures(channels: images.channels, height: images.height / size, width: images.width / size, pixels: Table(rows: images.pixels.rows, cols: images.channels * (images.height / size) * (images.width / size), values: out))
+
+fn shrunk(pixels: List<Float>, start: Int, rows: Int, cols: Int, width: Int, size: Int) -> List<Float>
+  desc Jeden kanał, w którym z każdego kwadratu size × size została największa liczba.
+
+  var out = []
+  var i = 0
+  while i < rows * cols
+    corner = start + i / cols * size * width + i % cols * size
+    var most = at(pixels, corner)
+    var p = 1
+    while p < size * size
+      most = max(most, at(pixels, corner + p / size * width + p % size))
+      p = p + 1
+    out = out + [most]
+    i = i + 1
+  return out
+
+fn relu(m: Matrix) -> Matrix(value.rows == m.rows && value.cols == m.cols)
+  return m with values: m.values.map(number => max(number, 0))
+
+fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<Float>(len(value) == weights.rows)) -> Matrix(value.rows == inputs.rows && value.cols == weights.rows)
+  rows = inputs.values
+  numbers = weights.values
+  outputs = weights.rows
+  cols = inputs.cols
+  count = inputs.rows * outputs
+  var out = []
+  var i = 0
+  while i < count
+    o = i % outputs
+    out = out + [at(bias, o) + dot(numbers, o * cols, rows, i / outputs * cols, cols)]
+    i = i + 1
+  return Table(rows: inputs.rows, cols: outputs, values: out)

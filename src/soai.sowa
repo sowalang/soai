@@ -1,4 +1,4 @@
-desc Uczenie maszynowe na tablicach liczb: sieć neuronowa, las drzew, podobne wiersze, filtry obrazu i układy równań.
+desc Uczenie maszynowe na tablicach liczb: sieci neuronowe, las drzew, podobne wiersze, filtry obrazu i układy równań.
 
 type Table
   desc Liczby w wierszach i kolumnach, zapisane w jednej liście: najpierw cały pierwszy wiersz, potem drugi.
@@ -70,6 +70,16 @@ fn read_npz(file: Bytes, name: String) -> Matrix | NumpyError
 
   example read_npz(to_bytes("abc"), "X_train") == NotNumpy
 
+type TorchError = NotTorch
+  desc To nie jest plik z torch.save.
+
+fn read_pth(file: Bytes, name: String) -> Matrix | TorchError | NoArray | NotSupported
+  desc
+    Czyta z pliku .pth, czyli z wag sieci zapisanych w PyTorchu, jedną tablicę, np. "net.0.weight".
+    Wiersze i kolumny znaczą to samo co w {read_npy}. Kod Pythona, który może być w takim pliku, się nie uruchamia.
+
+  example read_pth(to_bytes("abc"), "net.0.weight") == NotTorch
+
 fn write_npy(m: Matrix) -> Bytes
   desc Zawartość pliku .npy z tą tablicą. Python wczyta go przez numpy.load.
 
@@ -86,6 +96,32 @@ fn sigmoid(x: Float) -> Float(value >= 0 && value <= 1)
 
   example sigmoid(0) == 0.5
   example sigmoid(-50) < 0.000000001
+
+fn softmax(m: Matrix) -> Matrix(value.rows == m.rows && value.cols == m.cols)
+  desc
+    Zamienia każdy wiersz na prawdopodobieństwa, które razem dają 1. Liczba większa o 1 dostaje
+    prawdopodobieństwo ok. 2,718 razy większe.
+
+  example softmax(Table(rows: 1, cols: 2, values: [5, 5])).values == [0.5, 0.5]
+
+fn largest_columns(m: Matrix) -> List<Int>(len(value) == m.rows)
+  desc Dla każdego wiersza numer kolumny z największą liczbą. Przy remisie pierwszej z nich.
+
+  example largest_columns(Table(rows: 2, cols: 3, values: [1, 9, 2, 7, 7, 0])) == [1, 0]
+
+fn one_hot(labels: List<Int>(len(value) > 0), count: Int(value > 0)) -> Matrix(value.rows == len(labels) && value.cols == count)
+  desc
+    Zamienia klasy na liczby, których sieć może się uczyć. Wiersz ma 1 w kolumnie o numerze klasy,
+    a w pozostałych 0. {largest_columns} robi to w drugą stronę.
+
+  example one_hot([2, 0], 3).values == [0, 0, 1, 1, 0, 0]
+
+fn random_numbers(count: Int(value >= 0), seed: Int(value >= 0)) -> List<Float(value >= 0 && value < 1)>(len(value) == count)
+  desc
+    Liczby losowe od 0 do 1, zawsze mniejsze od 1. Ten sam seed daje te same liczby. Nadają się do losowania
+    i zmieniania danych do nauki, ale nie do haseł ani kluczy.
+
+  example random_numbers(3, 1).map(number => round(number, 3)) == [0.315, 0.033, 0.649]
 
 fn accuracy(predicted: List<Int>(len(value) > 0), actual: List<Int>(len(value) == len(predicted))) -> Float(value >= 0 && value <= 1)
   desc Jaka część odpowiedzi jest dobra.
@@ -189,3 +225,45 @@ fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), co
   example
     network = Weights(hidden: Table(rows: 1, cols: 2, values: [3, 0.1]), hidden_bias: [0.1], output: Table(rows: 1, cols: 1, values: [10]), output_bias: [1])
     prune(network, Table(rows: 2, cols: 2, values: [1, 0, 0, 1]), 3).hidden.values == [3, 0]
+
+type Pictures
+  desc
+    Obrazy tej samej wielkości. Wiersz pixels to jeden obraz: cały pierwszy kanał, potem drugi, a kanał wiersz
+    po wierszu. Obraz szary ma jeden kanał, a kolorowy trzy.
+
+  channels: Int(value > 0)
+  height: Int(value > 0)
+  width: Int(value > 0)
+  pixels: Matrix
+type Images = Pictures(value.pixels.cols == value.channels * value.height * value.width)
+
+fn convolve(images: Images, kernels: Images(value.channels == images.channels && value.height % 2 == 1 && value.width % 2 == 1), bias: List<Float>(len(value) == kernels.pixels.rows)) -> Images(value.channels == kernels.pixels.rows && value.height == images.height && value.width == images.width && value.pixels.rows == images.pixels.rows)
+  desc
+    Warstwa splotowa. Przesuwa każdy kernel po obrazie tak jak {correlate}, dodaje jego bias i robi z wyniku
+    osobny kanał. Poza brzegiem obrazu są zera, więc wynik ma tę samą wysokość i szerokość co obraz.
+
+  example
+    image = Pictures(channels: 1, height: 1, width: 4, pixels: Table(rows: 1, cols: 4, values: [1, 2, 3, 4]))
+    kernel = Pictures(channels: 1, height: 1, width: 3, pixels: Table(rows: 1, cols: 3, values: [100, 10, 1]))
+    convolve(image, kernel, [0.5]).pixels.values == [12.5, 123.5, 234.5, 340.5]
+
+fn max_pool(images: Images, size: Int(value > 0 && value <= images.height && value <= images.width)) -> Images(value.channels == images.channels && value.height == images.height / size && value.width == images.width / size && value.pixels.rows == images.pixels.rows)
+  desc
+    Dzieli każdy kanał na kwadraty size × size i z każdego zostawia największą liczbę.
+    Brzeg z prawej i z dołu, który nie starcza na cały kwadrat, odpada.
+
+  example
+    image = Pictures(channels: 1, height: 2, width: 4, pixels: Table(rows: 1, cols: 8, values: [1, 2, 3, 4, 8, 7, 6, 5]))
+    max_pool(image, 2).pixels.values == [8, 6]
+
+fn relu(m: Matrix) -> Matrix(value.rows == m.rows && value.cols == m.cols)
+  desc Zamienia liczby ujemne na zera.
+
+  example relu(Table(rows: 1, cols: 3, values: [-2, 0, 3])).values == [0, 0, 3]
+
+fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<Float>(len(value) == weights.rows)) -> Matrix(value.rows == inputs.rows && value.cols == weights.rows)
+  desc
+    Warstwa pełna. Wiersz weights to wagi jednego wyjścia: mnoży się przez nie cały wiersz inputs,
+    sumuje i dodaje bias.
+
+  example dense(Table(rows: 1, cols: 2, values: [3, 4]), Table(rows: 2, cols: 2, values: [1, 1, 10, 0]), [0, 5]).values == [7, 35]
