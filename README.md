@@ -67,7 +67,7 @@ Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). Kod jest w
 - `solve` oddaje `NoSingleSolution`, gdy układ nie ma dokładnie jednego rozwiązania.
 - `window_products` liczy sumy przez dodawanie i odejmowanie brzegów. Dla liczb całkowitych, np. jasności od 0 do 255, wynik jest dokładny, a dla ułamków ma mały błąd zaokrągleń.
 - `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na kilku rdzeniach procesora i bez karty graficznej. Wynik nie zależy od liczby rdzeni.
-- Model języka uczy się i pisze na procesorze, więc nadaje się do małych: taki z ok. milionem wag uczy się kilkanaście minut na 20 rdzeniach. Tekst dostaje jako numery znaków albo słów. Zamiana tekstu na numery należy do programu. Modelu z PyTorcha ani gotowego GPT jeszcze nie wczyta.
+- Model języka uczy się i pisze na procesorze, więc nadaje się do małych modeli. 3000 poprawek modelu z 824 tysiącami wag to około 3 godzin pracy jednego rdzenia Apple M3 Ultra, a praca dzieli się między rdzenie. Nowy model może mieć najwyżej około 12 mln wag. Tekst to numery znaków albo słów, a zamienia go na nie program. Gotowego GPT biblioteka jeszcze nie wczyta.
 - Sieci splotowej biblioteka nie nauczy, ale policzy odpowiedzi gotowej. `convolve` przesuwa kernel co jeden piksel i dopełnia brzegi zerami tak, że rozmiar się nie zmienia (w PyTorchu `padding="same"`). Obrazy liczy równolegle.
 - `read_pth` czyta `state_dict` zapisany przez `torch.save`, po jednej tablicy. Niczego z pliku nie uruchamia. Nie czyta całych modeli, plików sprzed PyTorcha 1.6, tablic transponowanych ani `bfloat16`.
 - Losowanie zależy od podanego `seed`, więc ten sam program daje zawsze ten sam las i tę samą sieć.
