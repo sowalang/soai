@@ -369,6 +369,88 @@ fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<
   example dense(sample(), sample(), [0, 100]) == Table(rows: 2, cols: 2, values: [14, 132, 32, 177])
   example dense(numbers(5, 11), numbers(3, 11), [0, 0, 0]).values == slow_dense(numbers(5, 11), numbers(3, 11))
 
+// Liczby dla małego modelu języka policzył PyTorch z tych samych wag.
+fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 1000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
+  // Ten sam seed daje ten sam model także po zmianie biblioteki.
+  example round(sum(new_text_model(small_size(), 7).weights), 9) == 19.072355632
+  example new_text_model(small_size(), 1) == new_text_model(small_size(), 1)
+  example new_text_model(small_size(), 1) != new_text_model(small_size(), 2)
+  // Wagi to liczby losowe od -0,035 do 0,035, mnożniki w normalizacji to 1, a liczby dodawane to 0.
+  example new_text_model(small_size(), 1).weights.filter(w => w == 1) == [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  example len(new_text_model(small_size(), 1).weights.filter(w => w == 0)) == 73
+  example new_text_model(small_size(), 1).weights.filter(w => w != 1 && (w > 0.035 || w < -0.035)) == []
+  example len(new_text_model(small_size(), 1).weights.filter(w => w != 1 && w > 0.03)) > 15
+  example len(new_text_model(small_size(), 1).weights.filter(w => w < -0.03)) > 15
+
+fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
+  example next_chances(small_text_model(), [1, 3, 3]).map(x => round(x, 9)) == [0.39831737, 0.043799643, 0.423838553, 0.058520057, 0.075524377]
+  example next_chances(small_text_model(), [4]).map(x => round(x, 9)) == [0.119449176, 0.035026291, 0.460614358, 0.213335013, 0.171575162]
+  // Model widzi trzy ostatnie tokeny.
+  example next_chances(small_text_model(), [0, 4, 1, 3, 3]) == next_chances(small_text_model(), [1, 3, 3])
+
+fn text_error(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 1)) -> Float(value >= 0)
+  example round(text_error(small_text_model(), small_text()), 9) == 2.796505966
+  example round(exp(-text_error(small_text_model(), [4, 3])), 9) == 0.213335013
+
+test Błąd długiego tekstu to średnia z jego okien, także gdy ostatnie jest krótsze
+  text = (small_text() + small_text() + small_text() + small_text() + small_text()) + (small_text() + small_text() + small_text() + small_text() + small_text() + [2])
+  var total = 0.0
+  var i = 0
+  while i < 99
+    total = total + 3 * text_error(small_text_model(), [at(text, i), at(text, i + 1), at(text, i + 2), at(text, i + 3)])
+    i = i + 3
+  total = total + text_error(small_text_model(), [3, 2])
+  round(text_error(small_text_model(), text), 9) == round(total / 100, 9)
+
+fn train_text(training: TextTraining, text: List<Int(value >= 0 && value < training.model.size.tokens)>(len(value) > training.model.size.window), plan: TextPlan(value.steps * value.batch <= 10000)) -> TextTraining(value.model.size == training.model.size && value.steps == training.steps + plan.steps)
+  example round(text_error(trained_text(20, 0), small_text()), 9) == 1.687492001
+  example round(sum(trained_text(20, 0).weights), 9) == -14.19996301
+  example round(text_error(trained_text(20, 0.4), small_text()), 9) == 1.72851732
+  example round(sum(trained_text(20, 0.4).weights), 9) == -15.778231518
+
+test Nauka w dwóch częściach daje to samo co w jednej
+  plan = small_plan(5, 0.4)
+  start = start_training(small_text_model())
+  train_text(train_text(start, small_text(), plan with steps: 2), small_text(), plan with steps: 3) == train_text(start, small_text(), plan)
+
+test Pierwsza poprawka każdej wagi zgadza się z tym, o ile zmienia się błąd
+  model = small_text_model()
+  // W tekście o jeden dłuższym od okna jest tylko jeden kawałek, więc nauka i text_error liczą ten sam błąd.
+  text = [0, 3, 1, 4]
+  trained = train_text(start_training(model), text, small_plan(1, 0))
+  var largest = 0.0
+  var i = 0
+  while i < len(model.weights)
+    slope = (text_error(moved(model, i, 0.000001), text) - text_error(moved(model, i, -0.000001), text)) / 0.000002
+    largest = max(largest, abs(slope - 10 * at(trained.speed, i)))
+    i = i + 1
+  largest < 0.0000001
+
+fn write_text(model: TextModel, start: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0), count: Int(value >= 0), temperature: Float(value >= 0), seed: Int(value >= 0)) -> List<Int(value >= 0 && value < model.size.tokens)>(len(value) == count)
+  example write_text(small_text_model(), [4], 0, 1, 1) == []
+  example write_text(small_text_model(), [4], 9, 1, 1) == write_text(small_text_model(), [4], 9, 1, 1)
+  example write_text(small_text_model(), [4], 9, 1, 1) != write_text(small_text_model(), [4], 9, 1, 2)
+  // Po 4 najbardziej prawdopodobny jest token 2.
+  example write_text(small_text_model(), [4], 1, 0, 1) == [2]
+  example write_text(small_text_model(), [4], 1, 0.01, 1) == [2]
+  // Drugi token zależy od pierwszego dopisanego.
+  example write_text(small_text_model(), [4], 2, 0, 1) == [2] + write_text(small_text_model(), [4, 2], 1, 0, 1)
+
+test Token pada tak często, jaka jest jego szansa
+  chances = next_chances(small_text_model(), [4])
+  var counts = [0, 0, 0, 0, 0]
+  var seed = 0
+  while seed < 4000
+    token = at(write_text(small_text_model(), [4], 1, 1, seed), 0)
+    counts = replace_at(counts, token, at(counts, token) + 1)
+    seed = seed + 1
+  var largest = 0.0
+  var i = 0
+  while i < 5
+    largest = max(largest, abs(at(counts, i) / 4000 - at(chances, i)))
+    i = i + 1
+  largest < 0.03
+
 // Funkcje pomocnicze tylko do testów.
 fn pth(program: Bytes) -> Bytes
   desc Plik z torch.save: program, który opisuje tablice, i osobny plik z liczbami 1 i -1,5 po cztery bajty.
@@ -606,3 +688,27 @@ fn pair_product(m: Matrix, a: Int, b: Int, rows: Int, cols: Int) -> Float
     total = total + at(m.values, a + step) * at(m.values, b + step)
     i = i + 1
   return total
+
+fn small_size() -> TextShape
+  return TextSize(tokens: 5, window: 3, width: 4, heads: 2, layers: 2)
+
+fn small_text_model() -> TextModel
+  desc Mały model z losowymi wagami od -1 do 1. Przy takich widać błąd w każdej części liczenia.
+
+  return TextWeights(size: small_size(), weights: random_numbers(529, 7).map(x => x * 2 - 1))
+
+fn small_text() -> List<Int(value >= 0 && value < 5)>
+  return [0, 3, 1, 4, 2, 2, 0, 1, 3, 3]
+
+fn small_plan(steps: Int(value > 0 && value <= 20), dropout: Float(value >= 0 && value < 1)) -> TextPlan(value.steps * value.batch <= 10000)
+  return TextPlan(steps: steps, batch: 3, rate: 0.01, dropout: dropout, seed: 3)
+
+fn trained_text(steps: Int(value > 0 && value <= 20), dropout: Float(value >= 0 && value < 1)) -> TextModel
+  desc Mały model po nauce na small_text.
+
+  return train_text(start_training(small_text_model()), small_text(), small_plan(steps, dropout)).model
+
+fn moved(model: TextModel, number: Int, step: Float) -> TextModel(value.size == model.size)
+  desc Ten sam model z jedną wagą zmienioną o step.
+
+  return model with weights: replace_at(model.weights, number, at(model.weights, number) + step)

@@ -1,0 +1,61 @@
+fn zeros(count: Int) -> List<Float>
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [0.0]
+    i = i + 1
+  return out
+
+fn part(values: List<Float>, start: Int, count: Int) -> List<Float>
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [at(values, start + i)]
+    i = i + 1
+  return out
+
+fn place_of_largest(values: List<Float>, start: Int, count: Int) -> Int
+  var best = start
+  var i = start + 1
+  while i < start + count
+    if at(values, i) > at(values, best)
+      best = i
+    i = i + 1
+  return best
+
+// Cztery osobne sumy, bo procesor liczy je wtedy jednocześnie. Jedna suma musiałaby czekać na każdy poprzedni wynik.
+fn dot(a: List<Float>, a_start: Int, b: List<Float>, b_start: Int, count: Int) -> Float
+  var first = 0.0
+  var second = 0.0
+  var third = 0.0
+  var fourth = 0.0
+  var i = 0
+  while i + 3 < count
+    first = first + at(a, a_start + i) * at(b, b_start + i)
+    second = second + at(a, a_start + i + 1) * at(b, b_start + i + 1)
+    third = third + at(a, a_start + i + 2) * at(b, b_start + i + 2)
+    fourth = fourth + at(a, a_start + i + 3) * at(b, b_start + i + 3)
+    i = i + 4
+  while i < count
+    first = first + at(a, a_start + i) * at(b, b_start + i)
+    i = i + 1
+  return first + second + (third + fourth)
+
+fn shares(values: List<Float>, start: Int, count: Int) -> List<Float>
+  most = at(values, place_of_largest(values, start, count))
+  var powers = []
+  var total = 0.0
+  var i = start
+  while i < start + count
+    power = exp(at(values, i) - most)
+    powers = powers + [power]
+    total = total + power
+    i = i + 1
+  return powers.map(power => power / total)
+
+// Losowanie bez uprawnienia Random: następna liczba wynika z poprzedniej, więc ten sam seed daje ten sam wynik.
+fn next_random(state: Int) -> Int
+  return state * 48271 % 2147483647
+
+fn mix(seed: Int, number: Int) -> Int
+  return next_random(next_random((seed % 1000000007 * 31 + number % 1000000007 * 69621 + 17) % 2147483646 + 1))

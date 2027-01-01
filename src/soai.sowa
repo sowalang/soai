@@ -267,3 +267,74 @@ fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<
     sumuje i dodaje bias.
 
   example dense(Table(rows: 1, cols: 2, values: [3, 4]), Table(rows: 2, cols: 2, values: [1, 1, 10, 0]), [0, 5]).values == [7, 35]
+
+type TextSize
+  desc
+    Rozmiar modelu języka. Token to znak albo kawałek słowa zapisany jako numer od 0, a tokens mówi, ile jest
+    różnych. window: ile ostatnich tokenów model widzi. width: ile liczb opisuje jeden token. layers: ile razy
+    model poprawia ten opis. heads: na ile sposobów naraz szuka przy tym ważnych tokenów wcześniej w tekście.
+
+  tokens: Int(value > 0)
+  window: Int(value > 0)
+  width: Int(value > 0)
+  heads: Int(value > 0)
+  layers: Int(value > 0)
+type TextShape = TextSize(value.width % value.heads == 0)
+type TextWeights
+  desc Wszystkie liczby, których uczy się model języka, w jednej liście. Można ją zapisać przez {write_npy}.
+
+  size: TextShape
+  weights: List<Float>
+type TextModel = TextWeights(len(value.weights) == value.size.layers * value.size.width * (12 * value.size.width + 10) + value.size.width * (2 * value.size.tokens + value.size.window + 2) + value.size.tokens)
+  desc Model języka: z tokenów, które już są, zgaduje następny. Budowa jak w GPT.
+
+fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 1000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
+  desc
+    Nienauczony model z małymi losowymi wagami. Ten sam seed daje ten sam model. Większego niż ok. 12 mln wag
+    procesor i tak by nie nauczył.
+
+fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
+  desc Szansa każdego tokenu na to, że będzie następny po text. Liczy się tylko window ostatnich tokenów z text.
+
+fn text_error(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 1)) -> Float(value >= 0)
+  desc
+    Jak źle model zgaduje text: średnia z ln(1 / szansa), gdzie szansa to ta, którą dostał prawdziwy następny token.
+    Zero znaczy, że model zawsze był pewny i miał rację, a ln(10), że waha się między 10 tokenami.
+
+type TextPlan
+  desc
+    steps: ile razy poprawić wagi. batch: z ilu losowych kawałków tekstu liczyć jedną poprawkę. rate: jak duża jest
+    poprawka. dropout: jaka część liczb w modelu znika przy każdej poprawce, żeby nie uczył się tekstu na pamięć.
+
+  steps: Int(value > 0)
+  batch: Int(value > 0)
+  rate: Float(value > 0)
+  dropout: Float(value >= 0 && value < 1)
+  seed: Int(value >= 0)
+type TextProgress
+  desc Model w trakcie nauki. steps to liczba zrobionych poprawek, a speed i spread pamiętają, jakie były.
+
+  model: TextModel
+  speed: List<Float>
+  spread: List<Float(value >= 0)>
+  steps: Int(value >= 0)
+type TextTraining = TextProgress(len(value.speed) == len(value.model.weights) && len(value.spread) == len(value.model.weights))
+fn start_training(model: TextModel) -> TextTraining(value.model == model && value.steps == 0)
+  desc Początek nauki, przed pierwszą poprawką.
+
+fn train_text(training: TextTraining, text: List<Int(value >= 0 && value < training.model.size.tokens)>(len(value) > training.model.size.window), plan: TextPlan(value.steps * value.batch <= 10000)) -> TextTraining(value.model.size == training.model.size && value.steps == training.steps + plan.steps)
+  desc
+    Uczy model zgadywać następny token z text, metodą Adam. Dwa razy po 100 poprawek dają to samo co raz 200,
+    więc długą naukę dziel na części i po drodze sprawdzaj {text_error}.
+
+  example
+    size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+    start = start_training(new_text_model(size, 1))
+    trained = train_text(start, [0, 1, 2, 0, 1, 2, 0, 1, 2], TextPlan(steps: 300, batch: 4, rate: 0.01, dropout: 0, seed: 1))
+    text_error(trained.model, [0, 1, 2, 0, 1, 2]) < 0.05
+    write_text(trained.model, [0, 1], 4, 0, 1) == [2, 0, 1, 2]
+
+fn write_text(model: TextModel, start: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0), count: Int(value >= 0), temperature: Float(value >= 0), seed: Int(value >= 0)) -> List<Int(value >= 0 && value < model.size.tokens)>(len(value) == count)
+  desc
+    Dopisuje count tokenów po start i zwraca tylko nowe. Każdy losuje według {next_chances}. Przy temperature 1
+    szanse się nie zmieniają, przy niższej częściej wygrywa najbardziej prawdopodobny, a przy 0 zawsze.

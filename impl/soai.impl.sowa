@@ -103,14 +103,6 @@ fn window_products(m: Matrix, rows: Int(value > 0 && value <= m.rows), cols: Int
     down = down + 1
   return Table(rows: size, cols: size, values: out)
 
-fn zeros(count: Int) -> List<Float>
-  var out = []
-  var i = 0
-  while i < count
-    out = out + [0.0]
-    i = i + 1
-  return out
-
 fn larger(a: Int, b: Int) -> Int
   if a > b
     return a
@@ -281,19 +273,10 @@ fn read_solution(table: List<Float>, width: Int) -> List<Float>
 fn row(m: Matrix, number: Int(value >= 0 && value < m.rows)) -> List<Float>(len(value) == m.cols)
   return part(m.values, number * m.cols, m.cols)
 
-fn part(values: List<Float>, start: Int, count: Int) -> List<Float>
-  desc Kolejne liczby z listy: count liczb od numeru start.
-
-  var out = []
-  var i = 0
-  while i < count
-    out = out + [at(values, start + i)]
-    i = i + 1
-  return out
-
 // Pliki NumPy. Plik .npy to krótki opis tekstem, a po nim same liczby. Plik .npz to zwykłe archiwum ZIP z plikami .npy.
 
 type NumberKind = Fraction | Signed | Unsigned
+
 type NumberFormat
   desc Jak zapisana jest jedna liczba: size to liczba bajtów.
 
@@ -675,6 +658,7 @@ fn in_order(sizes: List<Int>, steps: List<Int>) -> Bool
 
 // Polecenie z data.pkl: co robi, ile bajtów za nim stoi i ile rzeczy zdejmuje ze stosu. -1 to wszystkie do ostatniego Mark.
 type Action = Skip | PutMark | PutOther | PutNumber | PutWords | PutPythonName | PutGroup | Save | Load | Call | Fill
+
 type Command
   action: Action
   size: Int
@@ -944,35 +928,6 @@ fn softmax(m: Matrix) -> Matrix(value.rows == m.rows && value.cols == m.cols)
     i = i + 1
   return m with values: out
 
-fn shares(values: List<Float>, start: Int, count: Int) -> List<Float>
-  desc Prawdopodobieństwa dla jednego wiersza. Odjęcie największej liczby nie zmienia wyniku, a {exp} nie wyjdzie poza Float.
-
-  example shares([9, 1, 1], 1, 2) == [0.5, 0.5]
-
-  most = at(values, place_of_largest(values, start, count))
-  var powers = []
-  var total = 0.0
-  var i = start
-  while i < start + count
-    power = exp(at(values, i) - most)
-    powers = powers + [power]
-    total = total + power
-    i = i + 1
-  return powers.map(power => power / total)
-
-fn place_of_largest(values: List<Float>, start: Int, count: Int) -> Int
-  desc Numer największej z count liczb od miejsca start, liczony od początku listy.
-
-  example place_of_largest([9, 1, 5, 5], 1, 3) == 2
-
-  var best = start
-  var i = start + 1
-  while i < start + count
-    if at(values, i) > at(values, best)
-      best = i
-    i = i + 1
-  return best
-
 fn largest_columns(m: Matrix) -> List<Int>(len(value) == m.rows)
   values = m.values
   var out = []
@@ -1048,28 +1003,6 @@ fn unit_rows(m: Matrix) -> List<Float>
     y = y + 1
   return out
 
-// Cztery osobne sumy, bo procesor liczy je wtedy jednocześnie. Jedna suma musiałaby czekać na każdy poprzedni wynik.
-fn dot(a: List<Float>, a_start: Int, b: List<Float>, b_start: Int, count: Int) -> Float
-  desc Suma iloczynów count kolejnych liczb z obu list.
-
-  example dot([9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1, [7, 7, 1, 1, 1, 1, 1, 1, 1, 1, 10, 7], 2, 9) == 126
-
-  var first = 0.0
-  var second = 0.0
-  var third = 0.0
-  var fourth = 0.0
-  var i = 0
-  while i + 3 < count
-    first = first + at(a, a_start + i) * at(b, b_start + i)
-    second = second + at(a, a_start + i + 1) * at(b, b_start + i + 1)
-    third = third + at(a, a_start + i + 2) * at(b, b_start + i + 2)
-    fourth = fourth + at(a, a_start + i + 3) * at(b, b_start + i + 3)
-    i = i + 4
-  while i < count
-    first = first + at(a, a_start + i) * at(b, b_start + i)
-    i = i + 1
-  return first + second + (third + fourth)
-
 // Trzyma count najlepszych dotąd wierszy, od najbardziej podobnego. Nowy wchodzi na swoje miejsce, a ostatni wypada.
 fn closest(points: List<Float>, queries: List<Float>, start: Int, cols: Int, count: Int) -> List<Neighbor>
   var rows = []
@@ -1109,19 +1042,6 @@ fn cosine(x: Float) -> Float(value >= -1 && value <= 1)
   if x < -1
     return -1
   return x
-
-// Losowanie bez uprawnienia Random: następna liczba wynika z poprzedniej, więc ten sam seed daje ten sam wynik.
-fn next_random(state: Int) -> Int
-  desc Od 1 do 2147483646. Mnożnik i moduł są z generatora MINSTD.
-
-  example next_random(1) == 48271
-
-  return state * 48271 % 2147483647
-
-fn mix(seed: Int, number: Int) -> Int
-  desc Początek osobnego ciągu losowań o podanym numerze.
-
-  return next_random(next_random((seed % 1000000007 * 31 + number % 1000000007 * 69621 + 17) % 2147483646 + 1))
 
 fn random_numbers(count: Int(value >= 0), seed: Int(value >= 0)) -> List<Float(value >= 0 && value < 1)>(len(value) == count)
   var state = mix(seed, 5)
@@ -1176,6 +1096,7 @@ type Lesson
   drawn: List<Int>
   labels: List<Int>
   min_rows: Int
+
 type Cut = BestCut(column: Int, limit: Float, score: Float) | NoCut
 
 fn grow_forest(points: Matrix, labels: List<Int>(len(value) == points.rows), plan: ForestPlan) -> List<Tree>(len(value) == plan.trees)
@@ -1788,3 +1709,118 @@ fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<
     out = out + [at(bias, o) + dot(numbers, o * cols, rows, i / outputs * cols, cols)]
     i = i + 1
   return Table(rows: inputs.rows, cols: outputs, values: out)
+
+fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 1000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
+  return TextWeights(size: size, weights: start_weights(size, seed))
+
+fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
+  return shares(next_scores(model, text), 0, model.size.tokens)
+
+fn write_text(model: TextModel, start: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0), count: Int(value >= 0), temperature: Float(value >= 0), seed: Int(value >= 0)) -> List<Int(value >= 0 && value < model.size.tokens)>(len(value) == count)
+  draws = random_numbers(count, seed)
+  var text = start
+  var out = []
+  for draw in draws
+    token = drawn(next_scores(model, text), temperature, draw)
+    text = text + [token]
+    out = out + [token]
+  return out
+
+fn drawn(scores: List<Float>, temperature: Float, draw: Float) -> Int
+  desc Numer wylosowany według szans. draw to liczba losowa od 0 do 1.
+
+  example drawn([5, 5, 5, 5], 1, 0.6) == 2
+  example drawn([5, 6, 6, 5], 0, 0.9) == 1
+  example drawn([5, 5], 1, 0.5) == 1
+  example drawn([5, 5, 5, 5], 1, 1) == 3
+  // Liczy się tylko różnica między wyjściami, także gdy są bardzo małe albo gdy temperatura jest wysoka.
+  example drawn([-900, -5000], 1, 0.6) == 0
+  example drawn([0, -5000], 1000, 0.6) == 0
+
+  count = len(scores)
+  best = place_of_largest(scores, 0, count)
+  if temperature == 0
+    return best
+  // Różnica większa niż 800 daje szansę 0, więc ucięcie nic nie zmienia, a dzielenie nie wyjdzie poza Float.
+  chances = shares(scores.map(score => max(score - at(scores, best), -800 * temperature) / temperature), 0, count)
+  var left = draw
+  var i = 0
+  while i < count - 1
+    left = left - at(chances, i)
+    if left < 0
+      return i
+    i = i + 1
+  return i
+
+fn text_error(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 1)) -> Float(value >= 0)
+  window = model.size.window
+  known = len(text) - 1
+  // Całe okna liczą się po 32 naraz, a końcówka krótsza od okna osobno.
+  whole = known / window
+  var errors = []
+  var first = 0
+  while first < whole
+    errors = errors + fragment_errors(model, text, steps_from(first * window, window, min(32, whole - first)), window)
+    first = first + 32
+  if known % window > 0
+    errors = errors + fragment_errors(model, text, [whole * window], known % window)
+  return sum(errors) / known
+
+fn steps_from(start: Int, step: Int, count: Int) -> List<Int>
+  example steps_from(10, 5, 3) == [10, 15, 20]
+
+  return numbers_to(count).map(i => start + i * step)
+
+fn start_training(model: TextModel) -> TextTraining(value.model == model && value.steps == 0)
+  empty = zeros(len(model.weights))
+  return TextProgress(model: model, speed: empty, spread: empty, steps: 0)
+
+// Adam, tak samo jak w {train}, ale każda poprawka ma tę samą wielkość rate.
+fn train_text(training: TextTraining, text: List<Int(value >= 0 && value < training.model.size.tokens)>(len(value) > training.model.size.window), plan: TextPlan(value.steps * value.batch <= 10000)) -> TextTraining(value.model.size == training.model.size && value.steps == training.steps + plan.steps)
+  size = training.model.size
+  count = len(training.model.weights)
+  end = training.steps + plan.steps
+  var weights = training.model.weights
+  var speed = training.speed
+  var spread = training.spread
+  var speed_gap = power(0.9, training.steps)
+  var spread_gap = power(0.999, training.steps)
+  var step = training.steps
+  while step < end
+    seed = mix(plan.seed, step)
+    starts = random_places(plan.batch, len(text) - size.window, mix(seed, 1))
+    slopes = text_slopes(weights, size, text, starts, plan.dropout, mix(seed, 2))
+    speed_gap = speed_gap * 0.9
+    spread_gap = spread_gap * 0.999
+    speed_scale = plan.rate / (1 - speed_gap)
+    spread_scale = 1 / (1 - spread_gap)
+    var i = 0
+    while i < count
+      speed = replace_at(speed, i, 0.9 * at(speed, i) + 0.1 * at(slopes, i))
+      spread = replace_at(spread, i, 0.999 * at(spread, i) + 0.001 * at(slopes, i) * at(slopes, i))
+      weights = replace_at(weights, i, at(weights, i) - at(speed, i) * speed_scale / (sqrt(at(spread, i) * spread_scale) + 0.00000001))
+      i = i + 1
+    step = step + 1
+  return TextProgress(model: TextWeights(size: size, weights: weights), speed: speed, spread: spread, steps: step)
+
+fn power(x: Float, exponent: Int) -> Float
+  desc Mnoży po kolei, więc nauka w dwóch częściach ma te same liczby co w jednej.
+
+  example power(2, 10) == 1024
+
+  var out = 1.0
+  var i = 0
+  while i < exponent
+    out = out * x
+    i = i + 1
+  return out
+
+fn random_places(count: Int, limit: Int, seed: Int) -> List<Int>
+  desc Losowe numery od 0 do limit - 1. Mogą się powtarzać.
+
+  var state = seed
+  var out = []
+  while len(out) < count
+    state = next_random(state)
+    out = out + [state % limit]
+  return out
