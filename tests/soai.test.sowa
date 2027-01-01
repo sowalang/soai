@@ -370,7 +370,9 @@ fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<
   example dense(numbers(5, 11), numbers(3, 11), [0, 0, 0]).values == slow_dense(numbers(5, 11), numbers(3, 11))
 
 // Liczby dla małego modelu języka policzył PyTorch z tych samych wag.
-fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 10000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
+fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 1000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
+  // Ten sam seed daje ten sam model także po zmianie biblioteki.
+  example round(sum(new_text_model(small_size(), 7).weights), 9) == 19.072355632
   example new_text_model(small_size(), 1) == new_text_model(small_size(), 1)
   example new_text_model(small_size(), 1) != new_text_model(small_size(), 2)
   // Wagi to liczby losowe od -0,035 do 0,035, mnożniki w normalizacji to 1, a liczby dodawane to 0.

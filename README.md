@@ -24,6 +24,16 @@ forest = soai.grow_forest(points, [5, 5, 7, 7], plan)
 soai.vote(forest, soai.Table(rows: 2, cols: 1, values: [0, 10]))   // [5, 7]
 ```
 
+Mały model języka, zbudowany jak GPT, uczy się, co stoi po czym. Tu tekst to w kółko 0, 1, 2, więc po 0 i 1 pisze 2:
+
+```
+size = soai.TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+plan = soai.TextPlan(steps: 300, batch: 4, rate: 0.01, dropout: 0, seed: 1)
+start = soai.start_training(soai.new_text_model(size, 1))
+trained = soai.train_text(start, [0, 1, 2, 0, 1, 2, 0, 1, 2], plan)
+soai.write_text(trained.model, [0, 1], 4, 0, 1)   // [2, 0, 1, 2]
+```
+
 Sieć wytrenowana w PyTorchu działa bez Pythona. Wagi czyta `read_pth`, a każda warstwa to jedna funkcja. Tak wygląda początek małej sieci splotowej, gdzie `file` to zawartość pliku `.pth`, a `images` to szare obrazy:
 
 ```
@@ -39,6 +49,7 @@ smaller = soai.max_pool(maps with pixels: soai.relu(maps.pixels), 2)
 | Do czego | Funkcje |
 |---|---|
 | Uczenie sieci | `new_network`, `train`, `predict`, `prune` |
+| Model języka, budowa jak w GPT | `new_text_model`, `start_training`, `train_text`, `text_error`, `next_chances`, `write_text` |
 | Gotowa sieć z PyTorcha, warstwa po warstwie | `read_pth`, `convolve`, `max_pool`, `relu`, `dense` |
 | Klasy i prawdopodobieństwa | `softmax`, `largest_columns`, `one_hot` |
 | Liczby losowe, za każdym razem te same | `random_numbers` |
@@ -56,6 +67,7 @@ Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). Kod jest w
 - `solve` oddaje `NoSingleSolution`, gdy układ nie ma dokładnie jednego rozwiązania.
 - `window_products` liczy sumy przez dodawanie i odejmowanie brzegów. Dla liczb całkowitych, np. jasności od 0 do 255, wynik jest dokładny, a dla ułamków ma mały błąd zaokrągleń.
 - `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na kilku rdzeniach procesora i bez karty graficznej. Wynik nie zależy od liczby rdzeni.
+- Model języka uczy się i pisze na procesorze, więc nadaje się do małych: taki z ok. milionem wag uczy się kilkanaście minut na 20 rdzeniach. Tekst dostaje jako numery znaków albo słów. Zamiana tekstu na numery należy do programu. Modelu z PyTorcha ani gotowego GPT jeszcze nie wczyta.
 - Sieci splotowej biblioteka nie nauczy, ale policzy odpowiedzi gotowej. `convolve` przesuwa kernel co jeden piksel i dopełnia brzegi zerami tak, że rozmiar się nie zmienia (w PyTorchu `padding="same"`). Obrazy liczy równolegle.
 - `read_pth` czyta `state_dict` zapisany przez `torch.save`, po jednej tablicy. Niczego z pliku nie uruchamia. Nie czyta całych modeli, plików sprzed PyTorcha 1.6, tablic transponowanych ani `bfloat16`.
 - Losowanie zależy od podanego `seed`, więc ten sam program daje zawsze ten sam las i tę samą sieć.

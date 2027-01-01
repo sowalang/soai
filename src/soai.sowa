@@ -288,9 +288,9 @@ type TextWeights
 type TextModel = TextWeights(len(value.weights) == value.size.layers * value.size.width * (12 * value.size.width + 10) + value.size.width * (2 * value.size.tokens + value.size.window + 2) + value.size.tokens)
   desc Model języka: z tokenów, które już są, zgaduje następny. Budowa jak w GPT.
 
-fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 10000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
+fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 1000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
   desc
-    Nienauczony model z małymi losowymi wagami. Ten sam seed daje ten sam model. Większego niż ok. 120 mln wag
+    Nienauczony model z małymi losowymi wagami. Ten sam seed daje ten sam model. Większego niż ok. 12 mln wag
     procesor i tak by nie nauczył.
 
 fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
@@ -332,6 +332,7 @@ fn train_text(training: TextTraining, text: List<Int(value >= 0 && value < train
     start = start_training(new_text_model(size, 1))
     trained = train_text(start, [0, 1, 2, 0, 1, 2, 0, 1, 2], TextPlan(steps: 300, batch: 4, rate: 0.01, dropout: 0, seed: 1))
     text_error(trained.model, [0, 1, 2, 0, 1, 2]) < 0.05
+    write_text(trained.model, [0, 1], 4, 0, 1) == [2, 0, 1, 2]
 
 fn write_text(model: TextModel, start: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0), count: Int(value >= 0), temperature: Float(value >= 0), seed: Int(value >= 0)) -> List<Int(value >= 0 && value < model.size.tokens)>(len(value) == count)
   desc
