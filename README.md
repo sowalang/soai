@@ -55,7 +55,7 @@ Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). Kod jest w
 - Rozmiary są w typach: `add` nie przyjmie tablic o różnych rozmiarach, a typ wyniku mówi, jaki on ma rozmiar.
 - `solve` oddaje `NoSingleSolution`, gdy układ nie ma dokładnie jednego rozwiązania.
 - `window_products` liczy sumy przez dodawanie i odejmowanie brzegów. Dla liczb całkowitych, np. jasności od 0 do 255, wynik jest dokładny, a dla ułamków ma mały błąd zaokrągleń.
-- `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na jednym rdzeniu procesora i bez karty graficznej.
+- `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na kilku rdzeniach procesora i bez karty graficznej. Wynik nie zależy od liczby rdzeni.
 - Sieci splotowej biblioteka nie nauczy, ale policzy odpowiedzi gotowej. `convolve` przesuwa kernel co jeden piksel i dopełnia brzegi zerami tak, że rozmiar się nie zmienia (w PyTorchu `padding="same"`). Obrazy liczy równolegle.
 - `read_pth` czyta `state_dict` zapisany przez `torch.save`, po jednej tablicy. Niczego z pliku nie uruchamia. Nie czyta całych modeli, plików sprzed PyTorcha 1.6, tablic transponowanych ani `bfloat16`.
 - Losowanie zależy od podanego `seed`, więc ten sam program daje zawsze ten sam las i tę samą sieć.
