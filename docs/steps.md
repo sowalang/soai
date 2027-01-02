@@ -79,9 +79,9 @@ Learned(outputs × neurons), Learned(1 × outputs), Dense(4, 5, 6), Data(targets
 
 ## Model języka
 
-`train_text`, `text_error`, `next_chances` i `write_text` liczą model języka tą samą listą działań, którą buduje
-`language.model.text_steps`. Uczenie i pisanie tekstu idą więc przez ten sam kod: nie ma osobnej wersji modelu do
-nauki i do użycia. Lista wygląda tak, a wagi biorą kolejne `Learned` w tej kolejności:
+`train_text`, `text_error`, `next_chances` i `write_text` liczą model języka tą samą listą działań, którą daje
+`text_steps`. Uczenie i pisanie tekstu idą więc przez ten sam kod: nie ma osobnej wersji modelu do nauki i do
+użycia. Lista wygląda tak, a wagi biorą kolejne `Learned` w tej kolejności:
 
 ```
 Learned(tokens × width), Learned(window × width)     opis każdego tokenu i każdego miejsca w kawałku tekstu
@@ -95,14 +95,36 @@ LayerNorm, Dense(tokens wyjść)                       liczba dla każdego możl
 ```
 
 `Dense` dla query, key i value nie ma własnego `bias`, więc dostaje `Data` z zerami. Przy nauce `train_text` dopisuje
-na koniec `CrossEntropy` z prawdziwymi następnymi tokenami i bierze `step_slopes`, a `Dropout` dostaje `rate` z
-planu. Przy pisaniu `rate` jest 0, a następny token losuje się z wyniku ostatniego działania dla ostatniego tokenu.
+na koniec `CrossEntropy` z prawdziwymi następnymi tokenami, bierze `slopes` i poprawia wagi przez `adam_update`,
+a `Dropout` dostaje `rate` z planu. Przy pisaniu `rate` jest 0, a następny token losuje się z wyniku ostatniego
+działania dla ostatniego tokenu.
 
 Przy pisaniu kawałek ma zawsze `length` równe `window`, nawet gdy tekst jest krótszy. Nowy token dopisuje wtedy do
 wyniku każdego działania tylko nowe wiersze, a wcześniejsze się nie zmieniają. `grown_values` bierze je więc
 z poprzedniego tokenu i liczy tylko wiersze nowego, tak jak KV cache w innych bibliotekach. Wynik jest co do bitu
 taki sam jak przy liczeniu od nowa. Gdy tekst wyjdzie poza okno, pierwszy token kawałka się zmienia i każdy następny
 liczy się od nowa.
+
+## Własna nauka
+
+`train` i `train_text` to gotowe pętle nauki. Własną składa się z listy działań z błędem na końcu, `slopes`
+i `adam_update`. Tak można uczyć model innym błędem albo zmieniać `rate` w trakcie nauki. Tu model języka z
+`text_steps` uczy się na całym tekście naraz, a wagi od razu nadają się do pisania:
+
+```sowa
+size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+steps = text_steps(size, [0, 1, 2, 0, 1, 2, 0, 1], 2, 0, 0)
+error = steps + [CrossEntropy(scores: len(steps) - 1, labels: [1, 2, 0, 1, 2, 0, 1, 2])]
+var adam = start_adam(new_text_model(size, 1).weights)
+while adam.steps < 200
+  found = try slopes(error, adam.weights)
+  adam = adam_update(adam, found, 0.01)
+write_text(TextWeights(size: size, weights: adam.weights), [0, 1], 4, 0, 1) == [2, 0, 1, 2]
+```
+
+`adam_update` liczy tak jak `torch.optim.Adam` z domyślnymi ustawieniami: `speed` to średnia z poprzednich `slopes`,
+w której każda starsza waży 0,9 razy mniej, a `spread` to taka sama średnia z kwadratów, z 0,999. Waga zmienia się
+o `rate × speed / √spread`, więc na początku o ok. `rate`, niezależnie od wielkości swoich `slopes`.
 
 ## Jak liczy `slopes`
 
@@ -129,5 +151,9 @@ dla większej tablicy to już cała tablica poprawek na każdą wagę, a do nauk
   sprawdzeniu listy, a nazwy trzeba by jeszcze nadawać. Numer wystarczy sprawdzić: musi być mniejszy od własnego.
 - **Poprawki zapisane w tablicach**, jak `.grad` w PyTorchu. Sowa nie ma wartości, które zmieniają się w miejscu,
   więc `slopes` zwraca zwykłą listę, tak jak każda inna funkcja.
+- **Adam, który sam zmienia wagi**, jak `optimizer.step()` w PyTorchu. Z tego samego powodu `adam_update` zwraca
+  nowe wagi razem z `speed` i `spread`, a następna poprawka dostaje je z powrotem.
+- **`TextProgress` z polem `Adam`** zamiast osobnych `speed` i `spread`. Czytałoby się krócej, ale zepsułoby programy,
+  które czytają `training.speed`, np. naukę na karcie graficznej w soai-examples.
 - **Sieć budowana funkcjami**, np. `hidden = relu(dense(x, w, b))`, tak jak w PyTorchu. Każda funkcja musiałaby
   zwracać i wynik, i zapis, jak go policzyła. Lista działań jest jedną wartością, którą widać w całości.

@@ -267,6 +267,31 @@ fn slopes(steps: List<Step>(len(value) > 0), weights: List<Float>) -> List<Float
     steps = [Learned(rows: 1, cols: 2), Data(table: Table(rows: 1, cols: 2, values: [1, 1])), MeanSquareError(guess: 0, target: 1)]
     slopes(steps, [3, 1]) == [2, 0]
 
+type AdamProgress
+  desc
+    Wagi w trakcie nauki metodą Adam. steps to liczba zrobionych poprawek. speed to wygładzony kierunek poprzednich
+    poprawek, a spread wygładzony kwadrat ich wielkości, osobno dla każdej wagi.
+
+  weights: List<Float>
+  speed: List<Float>
+  spread: List<Float(value >= 0)>
+  steps: Int(value >= 0)
+type Adam = AdamProgress(len(value.speed) == len(value.weights) && len(value.spread) == len(value.weights))
+
+fn start_adam(weights: List<Float>) -> Adam(value.weights == weights && value.steps == 0)
+  desc Początek nauki metodą Adam, przed pierwszą poprawką.
+
+fn adam_update(adam: Adam, slopes: List<Float>(len(value) == len(adam.weights)), rate: Float(value > 0)) -> Adam(len(value.weights) == len(adam.weights) && value.steps == adam.steps + 1)
+  desc
+    Jedna poprawka metodą Adam, tymi samymi wzorami co torch.optim.Adam z domyślnymi ustawieniami. slopes to wynik
+    {slopes} dla adam.weights. Każda waga idzie tam, gdzie wynik maleje: pierwsza poprawka o rate, a następne o mniej,
+    gdy poprzednie ciągnęły ją w różne strony. rate może być inne w każdej poprawce.
+  doc steps.md#własna-nauka
+
+  example
+    // Jedna waga i błąd (w - 3)², więc slopes to 2 × (w - 3).
+    round(at(adam_update(start_adam([0]), [-6], 0.1).weights, 0), 6) == 0.1
+
 type Pictures
   desc
     Obrazy tej samej wielkości. Wiersz pixels to jeden obraz: cały pierwszy kanał, potem drugi, a kanał wiersz
@@ -334,6 +359,18 @@ fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 10
     Nienauczony model z małymi losowymi wagami. Ten sam seed daje ten sam model. Większego niż ok. 12 mln wag
     procesor i tak by nie nauczył.
 
+fn text_steps(size: TextShape, tokens: List<Int(value >= 0 && value < size.tokens)>(len(value) > 0), length: Int(value > 0 && value <= size.window), dropout: Float(value >= 0 && value < 1), seed: Int(value >= 0)) -> List<Step>(len(value) > 0)
+  desc
+    Model języka jako lista działań dla {evaluate} i {slopes}, z wagami z {TextModel}, ta sama w {train_text} i
+    {write_text}. tokens to kawałki tekstu po length tokenów, jeden za drugim, i tylko ostatni może być krótszy.
+    Ostatnie działanie daje dla każdego tokenu liczbę dla każdego możliwego następnego, przed zamianą na szanse.
+  doc steps.md#model-języka
+
+  example
+    size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+    steps = text_steps(size, [0, 1, 2, 0], 2, 0, 1)
+    evaluate(steps, zeros(272) + [5, 6, 7]) == Table(rows: 4, cols: 3, values: [5, 6, 7, 5, 6, 7, 5, 6, 7, 5, 6, 7])
+
 fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
   desc Szansa każdego tokenu na to, że będzie następny po text. Liczy się tylko window ostatnich tokenów z text.
 
@@ -365,7 +402,7 @@ fn start_training(model: TextModel) -> TextTraining(value.model == model && valu
 
 fn train_text(training: TextTraining, text: List<Int(value >= 0 && value < training.model.size.tokens)>(len(value) > training.model.size.window), plan: TextPlan(value.steps * value.batch <= 10000)) -> TextTraining(value.model.size == training.model.size && value.steps == training.steps + plan.steps)
   desc
-    Uczy model zgadywać następny token z text, metodą Adam. Dwa razy po 100 poprawek dają to samo co raz 200,
+    Uczy model zgadywać następny token z text, przez {adam_update}. Dwa razy po 100 poprawek dają to samo co raz 200,
     więc długą naukę dziel na części i po drodze sprawdzaj {text_error}.
 
   example

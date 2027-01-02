@@ -75,7 +75,8 @@ fn neuron_values(network: Network, inputs: Matrix) -> List<Float>
   return out
 
 // Adam: speed to wygładzony kierunek poprawki, a spread to wygładzony kwadrat. Poprawka to iloraz speed i pierwiastka
-// ze spread, więc każda waga zmienia się w podobnym tempie. Dzielenie przez 1 - 0,9^n wyrównuje start od zera.
+// ze spread, więc każda waga zmienia się w podobnym tempie. Dzielenie przez 1 - 0,9^n wyrównuje start od zera. Nie woła
+// {adam_update}, bo wagi równe zeru na starcie zostają zerami, a mnożenie w innej kolejności zmieniłoby wyniki {train}.
 fn learned(network: Network, inputs: Matrix(value.cols == network.hidden.cols), targets: Matrix(value.rows == inputs.rows && value.cols == network.output.rows), plan: TrainingPlan) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
   shape = shape_of(network)
   start = to_list(network)
