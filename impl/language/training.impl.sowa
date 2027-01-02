@@ -17,45 +17,18 @@ fn steps_from(start: Int(value >= 0), step: Int(value > 0), count: Int(value > 0
 
   return numbers_to(count).map(i => start + i * step)
 
-// Adam, tak samo jak w {train}, ale każda poprawka ma tę samą wielkość rate.
+// Kawałki tekstu i zera z Dropout zależą od plan.seed i numeru poprawki, więc nauka w dwóch częściach daje to samo co
+// w jednej.
 fn continued(training: TextTraining, text: List<Int(value >= 0 && value < training.model.size.tokens)>(len(value) > training.model.size.window), plan: TextPlan(value.steps * value.batch <= 10000)) -> TextTraining(value.model.size == training.model.size && value.steps == training.steps + plan.steps)
   size = training.model.size
-  count = len(training.model.weights)
   end = training.steps + plan.steps
-  var weights = training.model.weights
-  var speed = training.speed
-  var spread = training.spread
-  var speed_gap = power(0.9, training.steps)
-  var spread_gap = power(0.999, training.steps)
-  var step = training.steps
-  while step < end
-    seed = mix(plan.seed, step)
+  var adam = AdamProgress(weights: training.model.weights, speed: training.speed, spread: training.spread, steps: training.steps)
+  while adam.steps < end
+    seed = mix(plan.seed, adam.steps)
     starts = random_places(plan.batch, len(text) - size.window, mix(seed, 1))
-    slopes = language.model.text_slopes(weights, size, text, starts, plan.dropout, mix(seed, 2))
-    speed_gap = speed_gap * 0.9
-    spread_gap = spread_gap * 0.999
-    speed_scale = plan.rate / (1 - speed_gap)
-    spread_scale = 1 / (1 - spread_gap)
-    var i = 0
-    while i < count
-      speed = replace_at(speed, i, 0.9 * at(speed, i) + 0.1 * at(slopes, i))
-      spread = replace_at(spread, i, 0.999 * at(spread, i) + 0.001 * at(slopes, i) * at(slopes, i))
-      weights = replace_at(weights, i, at(weights, i) - at(speed, i) * speed_scale / (sqrt(at(spread, i) * spread_scale) + 0.00000001))
-      i = i + 1
-    step = step + 1
-  return TextProgress(model: TextWeights(size: size, weights: weights), speed: speed, spread: spread, steps: step)
-
-fn power(x: Float, exponent: Int) -> Float
-  desc Mnoży po kolei, więc nauka w dwóch częściach ma te same liczby co w jednej.
-
-  example power(2, 10) == 1024
-
-  var out = 1.0
-  var i = 0
-  while i < exponent
-    out = out * x
-    i = i + 1
-  return out
+    slopes = language.model.text_slopes(adam.weights, size, text, starts, plan.dropout, mix(seed, 2))
+    adam = adam_update(adam, slopes, plan.rate)
+  return TextProgress(model: TextWeights(size: size, weights: adam.weights), speed: adam.speed, spread: adam.spread, steps: adam.steps)
 
 fn random_places(count: Int(value > 0), limit: Int(value > 0), seed: Int) -> List<Int(value >= 0)>(len(value) == count)
   desc Losowe numery od 0 do limit - 1. Mogą się powtarzać.

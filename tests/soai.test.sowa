@@ -576,6 +576,32 @@ test Poprawki atencji zgadzają się z tym, o ile zmienia się błąd
   found = try slopes(steps, weights)
   largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
 
+fn start_adam(weights: List<Float>) -> Adam(value.weights == weights && value.steps == 0)
+  example start_adam([1, -2]) == AdamProgress(weights: [1, -2], speed: [0, 0], spread: [0, 0], steps: 0)
+  example start_adam([]) == AdamProgress(weights: [], speed: [], spread: [], steps: 0)
+
+fn adam_update(adam: Adam, slopes: List<Float>(len(value) == len(adam.weights)), rate: Float(value > 0)) -> Adam(len(value.weights) == len(adam.weights) && value.steps == adam.steps + 1)
+  // Pierwsza poprawka przesuwa każdą wagę o rate, bez względu na wielkość slopes. Waga bez slopes stoi.
+  example adam_update(start_adam([1, 1, 1, 1]), [0.01, -50, 7, 0], 0.1).weights.map(w => round(w, 6)) == [0.9, 1.1, 0.9, 1]
+  example adam_update(start_adam([]), [], 0.1) == AdamProgress(weights: [], speed: [], spread: [], steps: 1)
+
+test Trzy poprawki dają to samo co torch.optim.Adam
+  // Liczby z PyTorcha: te same slopes jako .grad i lr zmieniane przed każdym step().
+  first = adam_update(start_adam([0.5, -1, 2]), [1, -2, 0], 0.1)
+  third = adam_update(adam_update(first, [0.5, 3, -0.25], 0.05), [-1, 1, 4], 0.2)
+  third.weights.map(w => round(w, 9)) == [0.331234406, -0.98345197, 1.916865351]
+  third.speed.map(s => round(s, 9)) == [0.026, 0.208, 0.3775]
+  third.spread.map(s => round(s, 10)) == [0.002247751, 0.013983004, 0.0160624375]
+  third.steps == 3
+
+test Adam znajduje najmniejszy błąd jednej wagi
+  steps = [Learned(rows: 1, cols: 1), Data(table: Table(rows: 1, cols: 1, values: [3])), MeanSquareError(guess: 0, target: 1)]
+  var adam = start_adam([0])
+  while adam.steps < 300
+    found = try slopes(steps, adam.weights)
+    adam = adam_update(adam, found, 0.1)
+  abs(at(adam.weights, 0) - 3) < 0.01
+
 fn convolve(images: Images, kernels: Images(value.channels == images.channels && value.height % 2 == 1 && value.width % 2 == 1), bias: List<Float>(len(value) == kernels.pixels.rows)) -> Images(value.channels == kernels.pixels.rows && value.height == images.height && value.width == images.width && value.pixels.rows == images.pixels.rows)
   example convolve(pictures(3, 2, 5, 4), pictures(4, 2, 3, 3), [1, -2, 0, 0.5]).pixels.values == slow_convolve(pictures(3, 2, 5, 4), pictures(4, 2, 3, 3), [1, -2, 0, 0.5])
   example convolve(pictures(2, 3, 4, 6), pictures(1, 3, 1, 5), [0]).pixels.values == slow_convolve(pictures(2, 3, 4, 6), pictures(1, 3, 1, 5), [0])
@@ -606,6 +632,30 @@ fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 10
   example new_text_model(small_size(), 1).weights.filter(w => w != 1 && (w > 0.035 || w < -0.035)) == []
   example len(new_text_model(small_size(), 1).weights.filter(w => w != 1 && w > 0.03)) > 15
   example len(new_text_model(small_size(), 1).weights.filter(w => w < -0.03)) > 15
+
+fn text_steps(size: TextShape, tokens: List<Int(value >= 0 && value < size.tokens)>(len(value) > 0), length: Int(value > 0 && value <= size.window), dropout: Float(value >= 0 && value < 1), seed: Int(value >= 0)) -> List<Step>(len(value) > 0)
+  // Tyle samo działań przy każdej długości kawałka, a wynik ma wiersz na każdy token.
+  example len(text_steps(small_size(), [4], 1, 0, 0)) == len(text_steps(small_size(), [0, 1, 2, 3, 4], 3, 0.5, 9))
+
+test Z ostatniego wiersza wyniku text_steps softmax daje szanse z next_chances
+  model = small_text_model()
+  scores = try evaluate(text_steps(model.size, [1, 3, 3], 3, 0, 0), model.weights)
+  last = Table(rows: 1, cols: 5, values: row(scores, 2))
+  softmax(last).values.map(x => round(x, 9)) == next_chances(model, [1, 3, 3]).map(x => round(x, 9))
+
+test Własna pętla z text_steps, slopes i adam_update uczy co do bitu tak samo jak train_text
+  // Tekst jest o jeden token dłuższy od okna, więc train_text bierze za każdym razem kawałek od początku.
+  model = small_text_model()
+  steps = text_steps(model.size, [0, 3, 1, 0, 3, 1, 0, 3, 1], 3, 0, 0)
+  error = steps + [CrossEntropy(scores: len(steps) - 1, labels: [3, 1, 4, 3, 1, 4, 3, 1, 4])]
+  var adam = start_adam(model.weights)
+  while adam.steps < 5
+    found = try slopes(error, adam.weights)
+    adam = adam_update(adam, found, 0.01)
+  trained = train_text(start_training(model), [0, 3, 1, 4], small_plan(5, 0))
+  adam.weights == trained.model.weights
+  adam.speed == trained.speed
+  adam.spread == trained.spread
 
 fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
   example next_chances(small_text_model(), [1, 3, 3]).map(x => round(x, 9)) == [0.39831737, 0.043799643, 0.423838553, 0.058520057, 0.075524377]

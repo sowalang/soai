@@ -1,6 +1,6 @@
 // Model języka. Wszystkie wagi stoją w jednej liście: opisy tokenów, opisy miejsc w tekście, warstwy po kolei,
 // końcowa normalizacja i wyjście. Dzięki temu uczenie i zapis do pliku nie muszą znać budowy modelu.
-// Model to lista działań z {text_steps}, więc uczy się i pisze tym samym kodem co każda sieć z {step_values}.
+// Model to lista działań z {steps_for}, więc uczy się i pisze tym samym kodem co każda sieć z {step_values}.
 // Liczby dla kilku kawałków tekstu stoją w wierszach: najpierw wszystkie tokeny pierwszego kawałka, potem drugiego.
 
 fn start_weights(size: TextShape, seed: Int) -> List<Float>
@@ -28,11 +28,7 @@ fn small_numbers(count: Int, seed: Int) -> List<Float>
     i = i + 1
   return out
 
-fn text_steps(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>(len(value) > 0)
-  desc
-    Model jako lista działań. tokens to kilka kawałków tekstu, każdy po length tokenów, tylko ostatni może być
-    krótszy. Ostatnie działanie daje wyjście: liczbę dla każdego tokenu.
-
+fn steps_for(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>(len(value) > 0)
   width = size.width
   var steps = input_steps(size, tokens, length)
   var layer = 0
@@ -129,14 +125,14 @@ fn text_values(model: TextModel, text: List<Int(value >= 0)>(len(value) > 0), be
   count = min(len(text), window)
   // Kawałek ma length window także wtedy, gdy tekst jest krótszy. Dzięki temu wcześniejsze wiersze wyników się nie
   // zmieniają, gdy tekst rośnie, i grown_values może je wziąć z before.
-  steps = text_steps(model.size, fragments(text, [len(text) - count], count), window, 0, 0)
+  steps = steps_for(model.size, fragments(text, [len(text) - count], count), window, 0, 0)
   if len(text) <= window && len(before) > 0
     return grown_values(steps, model.weights, before)
   return step_values(steps, model.weights)
 
 fn fragment_errors(model: TextModel, text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0)) -> List<Float>
   tokens = model.size.tokens
-  values = step_values(text_steps(model.size, fragments(text, starts, length), length, 0, 0), model.weights)
+  values = step_values(steps_for(model.size, fragments(text, starts, length), length, 0, 0), model.weights)
   scores = at(values, len(values) - 1).values
   actual = fragments(text, starts.map(start => start + 1), length)
   count = len(actual)
@@ -162,6 +158,6 @@ fn fragments(text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(valu
 
 fn text_slopes(weights: List<Float>, size: TextShape, text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Float>
   length = size.window
-  steps = text_steps(size, fragments(text, starts, length), length, dropout, seed)
+  steps = steps_for(size, fragments(text, starts, length), length, dropout, seed)
   actual = fragments(text, starts.map(start => start + 1), length)
   return step_slopes(steps + [CrossEntropy(scores: len(steps) - 1, labels: actual)], weights)

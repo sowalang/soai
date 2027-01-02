@@ -59,7 +59,8 @@ smaller = soai.max_pool(maps with pixels: soai.relu(maps.pixels), 2)
 |---|---|
 | Uczenie sieci | `new_network`, `train`, `predict`, `prune` |
 | Gradient sieci z listy działań | `Step`, `evaluate`, `slopes` |
-| Model języka, budowa jak w GPT | `new_text_model`, `start_training`, `train_text`, `text_error`, `next_chances`, `write_text` |
+| Własna nauka metodą Adam | `start_adam`, `adam_update` |
+| Model języka, budowa jak w GPT | `new_text_model`, `start_training`, `train_text`, `text_error`, `next_chances`, `write_text`, `text_steps` |
 | Gotowa sieć z PyTorcha, warstwa po warstwie | `read_pth`, `convolve`, `max_pool`, `relu`, `dense` |
 | Klasy i prawdopodobieństwa | `softmax`, `largest_columns`, `one_hot` |
 | Liczby losowe, za każdym razem te same | `random_numbers` |
@@ -88,6 +89,7 @@ Wprost w `src/` są jeszcze [steps.sowa](src/steps.sowa), czyli liczenie i gradi
 - `window_products` liczy sumy przez dodawanie i odejmowanie brzegów. Dla liczb całkowitych, np. jasności od 0 do 255, wynik jest dokładny, a dla ułamków ma mały błąd zaokrągleń.
 - `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na kilku rdzeniach procesora i bez karty graficznej. Wynik nie zależy od liczby rdzeni.
 - `slopes` liczy gradient sieci zapisanej jako lista działań `Step`: od ostatniego działania do pierwszego, tak jak `backward` w PyTorchu. Działania to na razie `Dense`, `Add`, `Relu`, `Sigmoid`, `MeanSquareError`, `CrossEntropy`, `Embedding`, `LayerNorm`, `Columns`, `AttentionShares`, `AttentionMix` i `Dropout`. Tak liczą poprawki `train` i `train_text`. Opis i przykład sieci z połączeniem rezydualnym są w [docs/steps.md](docs/steps.md).
+- `adam_update` robi jedną poprawkę wag metodą Adam, tak jak `torch.optim.Adam`. Własna pętla z `slopes` i `adam_update` uczy każdą listę działań, także model języka z `text_steps`, i może mieć inny błąd niż `train_text`. Wagi po takiej nauce od razu nadają się do `write_text`. Przykład jest w [docs/steps.md](docs/steps.md#własna-nauka).
 - Model języka to lista działań `Step`, ta sama przy nauce i przy pisaniu tekstu. Przy pisaniu każdy nowy token liczy tylko swoje wiersze, tak jak KV cache w innych bibliotekach, a wynik jest co do bitu taki sam jak przy liczeniu od nowa.
 - Model języka uczy się i pisze na procesorze, więc nadaje się do małych modeli. 3000 poprawek modelu z 824 tysiącami wag to około 3 godzin pracy jednego rdzenia Apple M3 Ultra, a praca dzieli się między rdzenie. Nowy model może mieć najwyżej około 12 mln wag. Tekst to numery znaków albo słów, a zamienia go na nie program. Gotowego GPT biblioteka jeszcze nie wczyta.
 - Sieci splotowej biblioteka nie nauczy, ale policzy odpowiedzi gotowej. `convolve` przesuwa kernel co jeden piksel i dopełnia brzegi zerami tak, że rozmiar się nie zmienia (w PyTorchu `padding="same"`). Obrazy liczy równolegle.

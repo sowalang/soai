@@ -154,6 +154,40 @@ fn slopes(steps: List<Step>(len(value) > 0), weights: List<Float>) -> List<Float
     return WrongStep(step: len(sizes) - 1, reason: "daje " + to_string(last.rows) + " × " + to_string(last.cols) + " liczb, a do poprawek potrzeba jednej")
   return step_slopes(steps, weights)
 
+fn start_adam(weights: List<Float>) -> Adam(value.weights == weights && value.steps == 0)
+  empty = zeros(len(weights))
+  return AdamProgress(weights: weights, speed: empty, spread: empty, steps: 0)
+
+// Poprawka to iloraz speed i pierwiastka ze spread, więc każda waga zmienia się w podobnym tempie, niezależnie od
+// wielkości swoich slopes. Na początku speed i spread są zerami, a dzielenie przez 1 - 0,9^n i 1 - 0,999^n to wyrównuje.
+fn adam_update(adam: Adam, slopes: List<Float>(len(value) == len(adam.weights)), rate: Float(value > 0)) -> Adam(len(value.weights) == len(adam.weights) && value.steps == adam.steps + 1)
+  steps = adam.steps + 1
+  speed_scale = rate / (1 - power(0.9, steps))
+  spread_scale = 1 / (1 - power(0.999, steps))
+  count = len(slopes)
+  var weights = adam.weights
+  var speed = adam.speed
+  var spread = adam.spread
+  var i = 0
+  while i < count
+    speed = replace_at(speed, i, 0.9 * at(speed, i) + 0.1 * at(slopes, i))
+    spread = replace_at(spread, i, 0.999 * at(spread, i) + 0.001 * at(slopes, i) * at(slopes, i))
+    weights = replace_at(weights, i, at(weights, i) - at(speed, i) * speed_scale / (sqrt(at(spread, i) * spread_scale) + 0.00000001))
+    i = i + 1
+  return AdamProgress(weights: weights, speed: speed, spread: spread, steps: steps)
+
+fn power(x: Float, exponent: Int(value >= 0)) -> Float
+  desc Mnoży po kolei, więc nauka w dwóch częściach ma te same liczby co w jednej.
+
+  example power(2, 10) == 1024
+
+  var out = 1.0
+  var i = 0
+  while i < exponent
+    out = out * x
+    i = i + 1
+  return out
+
 fn new_network(inputs: Int(value > 0), neurons: Int(value > 0), outputs: Int(value > 0), seed: Int(value >= 0)) -> Network(value.hidden.rows == neurons && value.hidden.cols == inputs && value.output.rows == outputs)
   return networks.perceptron.random_network(inputs, neurons, outputs, seed)
 
@@ -191,6 +225,9 @@ fn dense(inputs: Matrix, weights: Matrix(value.cols == inputs.cols), bias: List<
 
 fn new_text_model(size: TextShape(value.layers * value.width * value.width <= 1000000), seed: Int(value >= 0)) -> TextModel(value.size == size)
   return TextWeights(size: size, weights: language.model.start_weights(size, seed))
+
+fn text_steps(size: TextShape, tokens: List<Int(value >= 0 && value < size.tokens)>(len(value) > 0), length: Int(value > 0 && value <= size.window), dropout: Float(value >= 0 && value < 1), seed: Int(value >= 0)) -> List<Step>(len(value) > 0)
+  return language.model.steps_for(size, tokens, length, dropout, seed)
 
 fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0)) -> List<Float(value >= 0 && value <= 1)>(len(value) == model.size.tokens)
   return shares(language.model.next_scores(model, text), 0, model.size.tokens)

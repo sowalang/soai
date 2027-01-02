@@ -5,17 +5,8 @@ fn start_weights(size: TextShape, seed: Int) -> List<Float>
 
   example len(start_weights(TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1), 1)) == 275
 
-fn text_steps(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>(len(value) > 0)
-  desc
-    Model jako lista działań dla {step_values} i {step_slopes}. tokens to kilka kawałków tekstu, każdy po length
-    tokenów, tylko ostatni może być krótszy. Ostatnie działanie daje wyjście: dla każdego tokenu po jednej liczbie na
-    każdy możliwy następny.
-  doc steps.md#model-języka
-
-  example
-    size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
-    steps = text_steps(size, [0, 1, 2, 0], 2, 0, 1)
-    at(step_values(steps, zeros(272) + [5, 6, 7]), len(steps) - 1) == Table(rows: 4, cols: 3, values: [5, 6, 7, 5, 6, 7, 5, 6, 7, 5, 6, 7])
+fn steps_for(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>(len(value) > 0)
+  desc Działania modelu, tak jak opisuje {text_steps}, ale z warunkami, które znają funkcje z wnętrza biblioteki.
 
 fn next_scores(model: TextModel, text: List<Int(value >= 0)>(len(value) > 0)) -> List<Float>
   desc Wyjście modelu dla ostatniego tokenu z text: liczba dla każdego tokenu, przed zamianą na szanse.
