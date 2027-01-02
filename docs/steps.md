@@ -80,8 +80,8 @@ Learned(outputs × neurons), Learned(1 × outputs), Dense(4, 5, 6), Data(targets
 ## Model języka
 
 `train_text`, `text_error`, `next_chances` i `write_text` liczą model języka tą samą listą działań, którą buduje
-`text_steps`. Uczenie i pisanie tekstu idą więc przez ten sam kod: nie ma osobnej wersji modelu do nauki i do
-użycia. Lista wygląda tak, a wagi biorą kolejne `Learned` w tej kolejności:
+`language.model.text_steps`. Uczenie i pisanie tekstu idą więc przez ten sam kod: nie ma osobnej wersji modelu do
+nauki i do użycia. Lista wygląda tak, a wagi biorą kolejne `Learned` w tej kolejności:
 
 ```
 Learned(tokens × width), Learned(window × width)     opis każdego tokenu i każdego miejsca w kawałku tekstu

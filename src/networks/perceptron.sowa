@@ -1,0 +1,13 @@
+desc Sieć z jedną warstwą ukrytą: losowy start, odpowiedzi, nauka Adamem i usuwanie najmniej ważnych wag.
+
+fn random_network(inputs: Int(value > 0), neurons: Int(value > 0), outputs: Int(value > 0), seed: Int(value >= 0)) -> Network(value.hidden.rows == neurons && value.hidden.cols == inputs && value.output.rows == outputs)
+  desc Sieć z losowymi wagami, tak jak opisuje {new_network}.
+
+fn predictions(network: Network, inputs: Matrix(value.cols == network.hidden.cols)) -> Matrix(value.rows == inputs.rows && value.cols == network.output.rows)
+  desc Odpowiedzi sieci, tak jak opisuje {predict}.
+
+fn learned(network: Network, inputs: Matrix(value.cols == network.hidden.cols), targets: Matrix(value.rows == inputs.rows && value.cols == network.output.rows), plan: TrainingPlan) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
+  desc Sieć po nauce, tak jak opisuje {train}.
+
+fn pruned(network: Network, inputs: Matrix(value.cols == network.hidden.cols), count: Int(value >= 0)) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
+  desc Sieć bez najmniej ważnych wag, tak jak opisuje {prune}.

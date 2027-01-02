@@ -1,4 +1,4 @@
-// Moduł wewnętrzny: środek modelu języka. Funkcje dla użytkownika biblioteki, np. {train_text}, są w soai.sowa.
+desc Środek modelu języka zbudowanego jak GPT: wagi w jednej liście i model jako lista działań. Funkcje dla użytkownika biblioteki, np. {train_text}, są w soai.sowa.
 
 fn start_weights(size: TextShape, seed: Int) -> List<Float>
   desc Wagi nienauczonego modelu.

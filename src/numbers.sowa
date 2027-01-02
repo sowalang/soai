@@ -44,3 +44,15 @@ fn token_error(scores: List<Float>, start: Int, count: Int, actual: Int) -> Floa
 fn natural_log(x: Float(value > 0)) -> Float
   example round(natural_log(10), 15) == 2.302585092994046
   example round(natural_log(0.001), 14) == -6.90775527898214
+
+fn two_to(n: Int) -> Float
+  desc 2 do potęgi n. Podnosi do kwadratu, więc nawet 2 do 1000 to tylko 10 kroków.
+
+  example two_to(10) == 1024
+  example two_to(-2) == 0.25
+
+fn shuffled(count: Int, seed: Int) -> List<Int>
+  desc Liczby od 0 do count - 1 w losowej kolejności.
+
+fn numbers_to(count: Int) -> List<Int>
+  example numbers_to(3) == [0, 1, 2]

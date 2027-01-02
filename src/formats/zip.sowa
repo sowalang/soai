@@ -1,0 +1,6 @@
+desc Archiwum ZIP, takie jak plik .npz i .pth. Czyta tylko pliki zapisane bez kompresji.
+
+type ZipError = BadZip | NoFile
+
+fn read(file: Bytes, name: String, in_folder: Bool) -> Bytes | ZipError | NotSupported
+  desc Jeden plik z archiwum ZIP. Gdy in_folder, name to nazwa bez pierwszego katalogu, a on może być dowolny.

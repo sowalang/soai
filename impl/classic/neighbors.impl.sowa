@@ -1,0 +1,71 @@
+fn most_similar(points: Matrix, queries: Matrix(value.cols == points.cols), count: Int(value > 0 && value <= points.rows)) -> List<List<Neighbor>>(len(value) == queries.rows)
+  directions = unit_rows(points)
+  wanted = unit_rows(queries)
+  cols = points.cols
+  var out = []
+  var q = 0
+  while q < queries.rows
+    out = out + [closest(directions, wanted, q * cols, cols, count)]
+    q = q + 1
+  return out
+
+fn unit_rows(m: Matrix) -> List<Float>
+  desc Każdy wiersz podzielony przez swoją długość. Iloczyn dwóch takich wierszy to cosinus. Wiersz zer zostaje zerami.
+
+  example unit_rows(Table(rows: 2, cols: 2, values: [3, 4, 0, 0])) == [0.6, 0.8, 0, 0]
+
+  values = m.values
+  cols = m.cols
+  var out = []
+  var y = 0
+  while y < m.rows
+    size = sqrt(dot(values, y * cols, values, y * cols, cols))
+    var x = 0
+    while x < cols
+      if size > 0
+        out = out + [at(values, y * cols + x) / size]
+      else
+        out = out + [0.0]
+      x = x + 1
+    y = y + 1
+  return out
+
+// Trzyma count najlepszych dotąd wierszy, od najbardziej podobnego. Nowy wchodzi na swoje miejsce, a ostatni wypada.
+fn closest(points: List<Float>, queries: List<Float>, start: Int, cols: Int, count: Int) -> List<Neighbor>
+  var rows = []
+  var best = []
+  var i = 0
+  while i < count
+    rows = rows + [0]
+    best = best + [-2.0]
+    i = i + 1
+  var y = 0
+  while y * cols < len(points)
+    similarity = dot(points, y * cols, queries, start, cols)
+    if similarity > at(best, count - 1)
+      var place = count - 1
+      while place > 0 && at(best, place - 1) < similarity
+        best = replace_at(best, place, at(best, place - 1))
+        rows = replace_at(rows, place, at(rows, place - 1))
+        place = place - 1
+      best = replace_at(best, place, similarity)
+      rows = replace_at(rows, place, y)
+    y = y + 1
+  return neighbors(rows, best)
+
+fn neighbors(rows: List<Int>, similarities: List<Float>) -> List<Neighbor>
+  var out = []
+  var i = 0
+  while i < len(rows)
+    out = out + [Neighbor(row: at(rows, i), similarity: cosine(at(similarities, i)))]
+    i = i + 1
+  return out
+
+fn cosine(x: Float) -> Float(value >= -1 && value <= 1)
+  desc Przez zaokrąglenia suma bywa odrobinę większa od 1 albo mniejsza od -1.
+
+  if x > 1
+    return 1
+  if x < -1
+    return -1
+  return x

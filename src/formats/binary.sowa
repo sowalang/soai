@@ -1,0 +1,28 @@
+desc Liczby zapisane bajtami, tak jak w plikach NumPy i PyTorcha: od najmniej ważnego bajtu.
+
+type NumberKind = Fraction | Signed | Unsigned
+
+type NumberFormat
+  desc Jak zapisana jest jedna liczba: size to liczba bajtów.
+
+  kind: NumberKind
+  size: Int
+
+fn whole(file: Bytes, start: Int, count: Int) -> Int
+  desc Liczba całkowita z count bajtów, od najmniej ważnego.
+
+  example whole(bytes([9, 1, 2]), 1, 2) == 513
+
+fn read_numbers(data: Bytes, format: NumberFormat) -> List<Float>
+  desc Wszystkie liczby z data, każda zapisana tak, jak mówi format.
+
+fn all_finite(file: Bytes, start: Int, size: Int) -> Bool
+  desc Czy w liczbach ułamkowych od start, każdej w size bajtach, nie ma NaN ani nieskończoności.
+
+fn rows_and_cols(sizes: List<Int>, most: Int) -> List<Int> | NumpyError
+  desc Pierwszy wymiar to wiersze, a pozostałe razem to kolumny.
+
+  example rows_and_cols([5, 2, 3], 100) == [5, 6]
+
+fn powers_of_two(first: Int, last: Int) -> List<Float>
+  desc Kolejne potęgi dwójki: 2 do first, 2 do first + 1 i tak dalej aż do 2 do last.
