@@ -351,6 +351,140 @@ fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), co
   example rounded(prune(small_network(), spread_inputs(), 7)) == [0.5, -0.5, 0, 1, 0, 0, 2, 0, -4, 0, 1, 1]
   example used(prune(small_network(), sample_inputs(), 0)) == 0
 
+fn evaluate(steps: List<Step>(len(value) > 0), weights: List<Float>) -> Matrix | StepError
+  example evaluate([Learned(rows: 1, cols: 3), Relu(input: 0)], [-2, 0, 2]) == Table(rows: 1, cols: 3, values: [0, 0, 2])
+  example evaluate([Learned(rows: 1, cols: 2), Sigmoid(input: 0)], [0, 0]) == Table(rows: 1, cols: 2, values: [0.5, 0.5])
+  example evaluate([Learned(rows: 1, cols: 2), Learned(rows: 1, cols: 2), Add(a: 0, b: 1)], [1, 2, 10, 20]) == Table(rows: 1, cols: 2, values: [11, 22])
+  example evaluate([Learned(rows: 2, cols: 1), Data(table: Table(rows: 2, cols: 1, values: [1, 1])), MeanSquareError(guess: 0, target: 1)], [3, 1]) == Table(rows: 1, cols: 1, values: [2])
+  // Dwie klasy równie prawdopodobne, więc ln 2 w każdym wierszu.
+  example round(at((evaluate([Learned(rows: 2, cols: 2), CrossEntropy(scores: 0, labels: [1, 0])], [5, 5, -1, -1]) as Matrix or zeros(1)).values, 0), 12) == 0.69314718056
+  // Pierwsza waga to wejście 3 × 1, druga to waga, a trzecia bias.
+  example evaluate([Learned(rows: 1, cols: 1), Learned(rows: 1, cols: 1), Learned(rows: 1, cols: 1), Dense(inputs: 0, weights: 1, bias: 2)], [3, 2, 1]) == Table(rows: 1, cols: 1, values: [7])
+  example evaluate([Data(table: Table(rows: 1, cols: 1, values: [4])), Relu(input: 0)], []) == Table(rows: 1, cols: 1, values: [4])
+
+test Każdy błąd listy działań ma numer działania i powód
+  one = Table(rows: 1, cols: 1, values: [1])
+  evaluate([Relu(input: 0)], []) == WrongStep(step: 0, reason: "wskazuje działanie 0, a może tylko wcześniejsze")
+  evaluate([Data(table: one), Add(a: 0, b: 2), Data(table: one)], []) == WrongStep(step: 1, reason: "wskazuje działanie 2, a może tylko wcześniejsze")
+  evaluate([Learned(rows: 2, cols: 2)], [1, 2, 3]) == WrongStep(step: 0, reason: "potrzeba 2 × 2 wag, a zostało 3")
+  evaluate([Learned(rows: 1, cols: 2), Learned(rows: 1, cols: 2)], [1, 2, 3]) == WrongStep(step: 1, reason: "potrzeba 1 × 2 wag, a zostało 1")
+  evaluate([Learned(rows: 1, cols: 1)], [1, 2, 3]) == ExtraWeights(count: 2)
+  evaluate([Data(table: one)], [1]) == ExtraWeights(count: 1)
+  evaluate([Learned(rows: 1, cols: 2), Learned(rows: 1, cols: 3), Learned(rows: 1, cols: 1), Dense(inputs: 0, weights: 1, bias: 2)], zeros(6)) == WrongStep(step: 3, reason: "inputs ma 1 × 2, a weights 1 × 3, więc kolumn nie jest tyle samo")
+  evaluate([Learned(rows: 1, cols: 2), Learned(rows: 2, cols: 2), Learned(rows: 1, cols: 1), Dense(inputs: 0, weights: 1, bias: 2)], zeros(7)) == WrongStep(step: 3, reason: "bias ma 1 × 1, a powinien 1 × 2, bo weights ma 2 × 2")
+  evaluate([Learned(rows: 1, cols: 2), Learned(rows: 2, cols: 2), Learned(rows: 2, cols: 1), Dense(inputs: 0, weights: 1, bias: 2)], zeros(8)) == WrongStep(step: 3, reason: "bias ma 2 × 1, a powinien 1 × 2, bo weights ma 2 × 2")
+  evaluate([Learned(rows: 1, cols: 2), Learned(rows: 2, cols: 1), Add(a: 0, b: 1)], zeros(4)) == WrongStep(step: 2, reason: "1 × 2 i 2 × 1, a rozmiary muszą być równe")
+  evaluate([Learned(rows: 1, cols: 2), Data(table: one), MeanSquareError(guess: 0, target: 1)], zeros(2)) == WrongStep(step: 2, reason: "1 × 2 i 1 × 1, a rozmiary muszą być równe")
+  evaluate([Learned(rows: 2, cols: 3), CrossEntropy(scores: 0, labels: [0])], zeros(6)) == WrongStep(step: 1, reason: "scores ma 2 × 3, a labels 1 liczb, więc nie po jednej na wiersz")
+  evaluate([Learned(rows: 2, cols: 3), CrossEntropy(scores: 0, labels: [2, 3])], zeros(6)) == WrongStep(step: 1, reason: "klasa 3, a scores ma kolumny od 0 do 2")
+
+test Ogromne Learned to błąd, a nie przepełnienie
+  evaluate([Learned(rows: 9007199254740991, cols: 9007199254740991)], [1]) == WrongStep(step: 0, reason: "potrzeba 9007199254740991 × 9007199254740991 wag, a zostało 1")
+
+fn slopes(steps: List<Step>(len(value) > 0), weights: List<Float>) -> List<Float>(len(value) == len(weights)) | StepError
+  example slopes([Learned(rows: 1, cols: 2), Relu(input: 0)], [1, 2]) == WrongStep(step: 1, reason: "daje 1 × 2 liczb, a do poprawek potrzeba jednej")
+  example slopes([Relu(input: 0)], []) == WrongStep(step: 0, reason: "wskazuje działanie 0, a może tylko wcześniejsze")
+  // Druga waga nie wpływa na wynik, więc jej poprawka to 0.
+  example slopes([Learned(rows: 1, cols: 1), Learned(rows: 1, cols: 1), Data(table: Table(rows: 1, cols: 1, values: [1])), MeanSquareError(guess: 0, target: 2)], [4, 9]) == [6, 0]
+  // Wynik nie zależy od żadnej wagi.
+  example slopes([Learned(rows: 1, cols: 2), Data(table: Table(rows: 1, cols: 1, values: [1])), Data(table: Table(rows: 1, cols: 1, values: [3])), MeanSquareError(guess: 1, target: 2)], [4, 9]) == [0, 0]
+  // Wynik Add(a: 0, b: 0) to 2 · w, więc błąd (2w)² rośnie o 8w.
+  example slopes([Learned(rows: 1, cols: 1), Add(a: 0, b: 0), Data(table: Table(rows: 1, cols: 1, values: [0])), MeanSquareError(guess: 1, target: 2)], [3]) == [24]
+  // Target też może się uczyć: wtedy dostaje poprawkę z minusem.
+  example slopes([Learned(rows: 1, cols: 1), Learned(rows: 1, cols: 1), MeanSquareError(guess: 0, target: 1)], [5, 2]) == [6, -6]
+  example slopes([Learned(rows: 1, cols: 2), Relu(input: 0), Data(table: Table(rows: 1, cols: 2, values: [0, 0])), MeanSquareError(guess: 1, target: 2)], [-3, 3]) == [0, 3]
+  // W zerze Relu też nie przepuszcza poprawki, tak jak w PyTorchu.
+  example slopes([Learned(rows: 1, cols: 2), Relu(input: 0), Data(table: Table(rows: 1, cols: 2, values: [1, 1])), MeanSquareError(guess: 1, target: 2)], [0, 3]) == [0, 2]
+  // Działanie numer 2 zależy od wagi, ale ostatnie go nie używa.
+  example slopes([Learned(rows: 1, cols: 1), Data(table: Table(rows: 1, cols: 1, values: [2])), MeanSquareError(guess: 0, target: 1), MeanSquareError(guess: 0, target: 1)], [5]) == [6]
+
+test Poprawki Dense, Sigmoid i MeanSquareError zgadzają się z tym, o ile zmienia się błąd
+  // Wejście, wagi i oczekiwany wynik to Learned, więc poprawki dostają wszystkie pola Dense i oba MeanSquareError.
+  steps = [
+    Learned(rows: 3, cols: 4),
+    Learned(rows: 5, cols: 4),
+    Learned(rows: 1, cols: 5),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    Sigmoid(input: 3),
+    Learned(rows: 3, cols: 5),
+    MeanSquareError(guess: 4, target: 5),
+  ]
+  weights = spread_weights(52, 1)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
+test Poprawki Relu, Add i CrossEntropy zgadzają się z tym, o ile zmienia się błąd
+  // Wynik Dense numer 3 idzie dalej dwa razy: przez Relu i prosto do Add.
+  steps = [
+    Data(table: Table(rows: 4, cols: 3, values: spread_weights(12, 2))),
+    Learned(rows: 3, cols: 3),
+    Learned(rows: 1, cols: 3),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    Relu(input: 3),
+    Add(a: 4, b: 3),
+    Learned(rows: 5, cols: 3),
+    Learned(rows: 1, cols: 5),
+    Dense(inputs: 5, weights: 6, bias: 7),
+    CrossEntropy(scores: 8, labels: [4, 0, 2, 0]),
+  ]
+  weights = spread_weights(32, 3)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
+test Błąd w środku sieci dostaje poprawkę od dalszych działań
+  // Oba błędy idą dalej przez Dense, więc ich poprawka to waga, a nie 1.
+  steps = [
+    Data(table: Table(rows: 2, cols: 2, values: spread_weights(4, 4))),
+    Learned(rows: 3, cols: 2),
+    Learned(rows: 1, cols: 3),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    CrossEntropy(scores: 3, labels: [1, 2]),
+    Data(table: Table(rows: 2, cols: 3, values: spread_weights(6, 5))),
+    MeanSquareError(guess: 3, target: 5),
+    Learned(rows: 1, cols: 1),
+    Learned(rows: 1, cols: 1),
+    Dense(inputs: 4, weights: 7, bias: 8),
+    Learned(rows: 1, cols: 1),
+    Dense(inputs: 6, weights: 10, bias: 8),
+    Add(a: 9, b: 11),
+  ]
+  weights = spread_weights(12, 6)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
+test Poprawki z dziewięciu wierszy naraz zgadzają się z tym, o ile zmienia się błąd
+  // Dense dodaje wiersze po cztery, więc tu są dwie czwórki i jeden wiersz osobno.
+  steps = [
+    Data(table: Table(rows: 9, cols: 3, values: spread_weights(27, 7))),
+    Learned(rows: 2, cols: 3),
+    Learned(rows: 1, cols: 2),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    Sigmoid(input: 3),
+    Data(table: Table(rows: 9, cols: 2, values: spread_weights(18, 8))),
+    MeanSquareError(guess: 4, target: 5),
+  ]
+  weights = spread_weights(8, 9)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
+test Sieć z train liczy te same poprawki co przez slopes
+  network = small_network()
+  steps = [
+    Data(table: sample_inputs()),
+    Learned(rows: 2, cols: 2),
+    Learned(rows: 1, cols: 2),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    Sigmoid(input: 3),
+    Learned(rows: 2, cols: 2),
+    Learned(rows: 1, cols: 2),
+    Dense(inputs: 4, weights: 5, bias: 6),
+    Data(table: sample_targets()),
+    MeanSquareError(guess: 7, target: 8),
+  ]
+  weights = network.hidden.values + network.hidden_bias + network.output.values + network.output_bias
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
 fn convolve(images: Images, kernels: Images(value.channels == images.channels && value.height % 2 == 1 && value.width % 2 == 1), bias: List<Float>(len(value) == kernels.pixels.rows)) -> Images(value.channels == kernels.pixels.rows && value.height == images.height && value.width == images.width && value.pixels.rows == images.pixels.rows)
   example convolve(pictures(3, 2, 5, 4), pictures(4, 2, 3, 3), [1, -2, 0, 0.5]).pixels.values == slow_convolve(pictures(3, 2, 5, 4), pictures(4, 2, 3, 3), [1, -2, 0, 0.5])
   example convolve(pictures(2, 3, 4, 6), pictures(1, 3, 1, 5), [0]).pixels.values == slow_convolve(pictures(2, 3, 4, 6), pictures(1, 3, 1, 5), [0])
@@ -647,6 +781,35 @@ fn rounded(network: Network) -> List<Float>
   desc Wszystkie wagi po kolei, zaokrąglone do 9 miejsc.
 
   return (network.hidden.values + network.hidden_bias + network.output.values + network.output_bias).map(w => round(w, 9))
+
+fn numeric_slopes(steps: List<Step>(len(value) > 0), weights: List<Float>) -> List<Float>
+  desc Poprawki z samego evaluate: o ile zmienia się wynik, gdy waga rośnie i maleje o milionową część.
+
+  var out = []
+  var i = 0
+  while i < len(weights)
+    up = evaluate(steps, replace_at(weights, i, at(weights, i) + 0.000001)) as Matrix or return []
+    down = evaluate(steps, replace_at(weights, i, at(weights, i) - 0.000001)) as Matrix or return []
+    out = out + [(at(up.values, 0) - at(down.values, 0)) / 0.000002]
+    i = i + 1
+  return out
+
+fn spread_weights(count: Int(value >= 0), seed: Int(value >= 0)) -> List<Float>
+  desc count liczb losowych od -1 do 1.
+
+  return random_numbers(count, seed).map(x => 2 * x - 1)
+
+fn largest_gap(a: List<Float>, b: List<Float>) -> Float
+  desc Największa różnica między liczbami na tych samych miejscach. Gdy długości się różnią, 1.
+
+  if len(a) != len(b)
+    return 1
+  var out = 0.0
+  var i = 0
+  while i < len(a)
+    out = max(out, abs(at(a, i) - at(b, i)))
+    i = i + 1
+  return out
 
 fn sample() -> Matrix
   desc Dwa wiersze po trzy liczby: 1 2 3 i 4 5 6.

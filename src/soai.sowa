@@ -226,6 +226,34 @@ fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), co
     network = Weights(hidden: Table(rows: 1, cols: 2, values: [3, 0.1]), hidden_bias: [0.1], output: Table(rows: 1, cols: 1, values: [10]), output_bias: [1])
     prune(network, Table(rows: 2, cols: 2, values: [1, 0, 0, 1]), 3).hidden.values == [3, 0]
 
+type Step = Data(table: Matrix) | Learned(rows: Int(value > 0), cols: Int(value > 0)) | Dense(inputs: Int(value >= 0), weights: Int(value >= 0), bias: Int(value >= 0)) | Add(a: Int(value >= 0), b: Int(value >= 0)) | Relu(input: Int(value >= 0)) | Sigmoid(input: Int(value >= 0)) | MeanSquareError(guess: Int(value >= 0), target: Int(value >= 0)) | CrossEntropy(scores: Int(value >= 0), labels: List<Int(value >= 0)>)
+  desc
+    Jedno działanie sieci na tablicach. Liczby w polach to numery wcześniejszych działań z tej samej listy, od 0.
+    Learned to kolejne rows × cols wag, których sieć się uczy, a Data to stała tablica, np. wejścia. Pozostałe
+    liczą to samo co funkcje o tych nazwach, np. {dense}.
+  doc steps.md#działania
+type StepError = WrongStep(step: Int(value >= 0), reason: String) | ExtraWeights(count: Int(value > 0))
+  desc
+    WrongStep: działanie o numerze step wskazuje takie, którego jeszcze nie ma, tablice nie pasują do siebie
+    rozmiarem albo zabrakło wag. ExtraWeights: wag jest o count więcej, niż biorą wszystkie Learned.
+
+fn evaluate(steps: List<Step>(len(value) > 0), weights: List<Float>) -> Matrix | StepError
+  desc Wynik ostatniego działania z listy.
+
+  example
+    steps = [Data(table: Table(rows: 1, cols: 2, values: [3, 4])), Learned(rows: 1, cols: 2), Learned(rows: 1, cols: 1), Dense(inputs: 0, weights: 1, bias: 2)]
+    evaluate(steps, [10, 1, 0.5]) == Table(rows: 1, cols: 1, values: [34.5])
+
+fn slopes(steps: List<Step>(len(value) > 0), weights: List<Float>) -> List<Float>(len(value) == len(weights)) | StepError
+  desc
+    O ile rośnie wynik ostatniego działania, gdy rośnie każda z wag, w tej samej kolejności co weights.
+    Ostatnie działanie musi dawać jedną liczbę, np. MeanSquareError. Tak uczy się {train}.
+  doc steps.md
+
+  example
+    steps = [Learned(rows: 1, cols: 2), Data(table: Table(rows: 1, cols: 2, values: [1, 1])), MeanSquareError(guess: 0, target: 1)]
+    slopes(steps, [3, 1]) == [2, 0]
+
 type Pictures
   desc
     Obrazy tej samej wielkości. Wiersz pixels to jeden obraz: cały pierwszy kanał, potem drugi, a kanał wiersz

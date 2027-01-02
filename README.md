@@ -34,6 +34,15 @@ trained = soai.train_text(start, [0, 1, 2, 0, 1, 2, 0, 1, 2], plan)
 soai.write_text(trained.model, [0, 1], 4, 0, 1)   // [2, 0, 1, 2]
 ```
 
+Gradient bez wyprowadzania pochodnych: sieć to lista działań, a `slopes` mówi, o ile rośnie błąd, gdy rośnie każda waga. Tu jedna warstwa `Dense` i średni kwadrat błędu. Liczby w polach to numery wcześniejszych działań:
+
+```
+inputs = soai.Data(table: soai.Table(rows: 1, cols: 2, values: [3, 4]))
+target = soai.Data(table: soai.Table(rows: 1, cols: 1, values: [30]))
+steps = [inputs, soai.Learned(rows: 1, cols: 2), soai.Learned(rows: 1, cols: 1), soai.Dense(inputs: 0, weights: 1, bias: 2), target, soai.MeanSquareError(guess: 3, target: 4)]
+soai.slopes(steps, [10, 1, 0.5])   // [27, 36, 9]
+```
+
 Sieć wytrenowana w PyTorchu działa bez Pythona. Wagi czyta `read_pth`, a każda warstwa to jedna funkcja. Tak wygląda początek małej sieci splotowej, gdzie `file` to zawartość pliku `.pth`, a `images` to szare obrazy:
 
 ```
@@ -49,6 +58,7 @@ smaller = soai.max_pool(maps with pixels: soai.relu(maps.pixels), 2)
 | Do czego | Funkcje |
 |---|---|
 | Uczenie sieci | `new_network`, `train`, `predict`, `prune` |
+| Gradient sieci z listy działań | `Step`, `evaluate`, `slopes` |
 | Model języka, budowa jak w GPT | `new_text_model`, `start_training`, `train_text`, `text_error`, `next_chances`, `write_text` |
 | Gotowa sieć z PyTorcha, warstwa po warstwie | `read_pth`, `convolve`, `max_pool`, `relu`, `dense` |
 | Klasy i prawdopodobieństwa | `softmax`, `largest_columns`, `one_hot` |
@@ -67,6 +77,7 @@ Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). Kod jest w
 - `solve` oddaje `NoSingleSolution`, gdy układ nie ma dokładnie jednego rozwiązania.
 - `window_products` liczy sumy przez dodawanie i odejmowanie brzegów. Dla liczb całkowitych, np. jasności od 0 do 255, wynik jest dokładny, a dla ułamków ma mały błąd zaokrągleń.
 - `train` uczy tylko sieć z jedną warstwą ukrytą i sigmoidą. Sieć zgaduje liczby, więc klasy trzeba jej podać przez `one_hot`. Uczy się metodą Adam, na kilku rdzeniach procesora i bez karty graficznej. Wynik nie zależy od liczby rdzeni.
+- `slopes` liczy gradient sieci zapisanej jako lista działań `Step`: od ostatniego działania do pierwszego, tak jak `backward` w PyTorchu. Działania to na razie `Dense`, `Add`, `Relu`, `Sigmoid`, `MeanSquareError` i `CrossEntropy`. Tak liczy poprawki `train`. Opis i przykład sieci z połączeniem rezydualnym są w [docs/steps.md](docs/steps.md).
 - Model języka uczy się i pisze na procesorze, więc nadaje się do małych modeli. 3000 poprawek modelu z 824 tysiącami wag to około 3 godzin pracy jednego rdzenia Apple M3 Ultra, a praca dzieli się między rdzenie. Nowy model może mieć najwyżej około 12 mln wag. Tekst to numery znaków albo słów, a zamienia go na nie program. Gotowego GPT biblioteka jeszcze nie wczyta.
 - Sieci splotowej biblioteka nie nauczy, ale policzy odpowiedzi gotowej. `convolve` przesuwa kernel co jeden piksel i dopełnia brzegi zerami tak, że rozmiar się nie zmienia (w PyTorchu `padding="same"`). Obrazy liczy równolegle.
 - `read_pth` czyta `state_dict` zapisany przez `torch.save`, po jednej tablicy. Niczego z pliku nie uruchamia. Nie czyta całych modeli, plików sprzed PyTorcha 1.6, tablic transponowanych ani `bfloat16`.

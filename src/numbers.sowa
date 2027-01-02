@@ -32,3 +32,12 @@ fn mix(seed: Int, number: Int) -> Int
   desc Początek osobnego ciągu losowań o podanym numerze.
 
   example mix(7, 1) != mix(7, 2)
+
+fn token_error(scores: List<Float>, start: Int, count: Int, actual: Int) -> Float
+  desc ln(1 / szansa) klasy actual, gdy szanse count liczb od miejsca start liczy {shares}.
+
+  example round(token_error([7, 3, 3], 1, 2, 0), 14) == 0.69314718055995
+
+fn natural_log(x: Float(value > 0)) -> Float
+  example round(natural_log(10), 15) == 2.302585092994046
+  example round(natural_log(0.001), 14) == -6.90775527898214
