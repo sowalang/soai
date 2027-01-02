@@ -3,6 +3,9 @@
 fn zeros(count: Int) -> List<Float>
   example zeros(3) == [0, 0, 0]
 
+fn repeated(number: Float, count: Int) -> List<Float>
+  example repeated(2, 3) == [2, 2, 2]
+
 fn part(values: List<Float>, start: Int, count: Int) -> List<Float>
   desc Kolejne liczby z listy: count liczb od numeru start.
 

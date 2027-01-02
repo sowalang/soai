@@ -32,6 +32,12 @@ fn inputs_of(step: Step) -> List<Int>
     Sigmoid s => return [s.input]
     MeanSquareError s => return [s.guess, s.target]
     CrossEntropy s => return [s.scores]
+    Embedding s => return [s.table]
+    LayerNorm s => return [s.input, s.scales, s.shifts]
+    Columns s => return [s.input]
+    AttentionShares s => return [s.query, s.key]
+    AttentionMix s => return [s.shares, s.value]
+    Dropout s => return [s.input]
 
 fn learned_count(step: Step) -> Int
   desc Ile wag bierze działanie.
@@ -75,6 +81,42 @@ fn size_of(step: Step, number: Int(value >= 0), sizes: List<TableSize>, left: In
         if label >= scores.cols
           return WrongStep(step: number, reason: "klasa " + to_string(label) + ", a scores ma kolumny od 0 do " + to_string(scores.cols - 1))
       return TableSize(rows: 1, cols: 1)
+    Embedding s =>
+      table = at(sizes, s.table)
+      for row in s.numbers
+        if row >= table.rows
+          return WrongStep(step: number, reason: "wiersz " + to_string(row) + ", a table ma wiersze od 0 do " + to_string(table.rows - 1))
+      return TableSize(rows: len(s.numbers), cols: table.cols)
+    LayerNorm s =>
+      input = at(sizes, s.input)
+      row = TableSize(rows: 1, cols: input.cols)
+      _ = try same_size(at(sizes, s.scales), row, number)
+      _ = try same_size(at(sizes, s.shifts), row, number)
+      return input
+    Columns s =>
+      input = at(sizes, s.input)
+      if s.first + s.count > input.cols
+        return WrongStep(step: number, reason: "kolumny od " + to_string(s.first) + " do " + to_string(s.first + s.count - 1) + ", a input ma " + size_text(input))
+      return TableSize(rows: input.rows, cols: s.count)
+    AttentionShares s =>
+      query = try same_size(at(sizes, s.query), at(sizes, s.key), number)
+      _ = try attention_size(query, s.heads, number)
+      return TableSize(rows: query.rows * s.heads, cols: s.length)
+    AttentionMix s =>
+      value = try attention_size(at(sizes, s.value), s.heads, number)
+      _ = try same_size(at(sizes, s.shares), TableSize(rows: value.rows * s.heads, cols: s.length), number)
+      return value
+    Dropout s => return at(sizes, s.input)
+
+fn attention_size(size: TableSize, heads: Int(value > 0), number: Int(value >= 0)) -> TableSize | StepError
+  desc Tablica dla atencji: jej kolumny dzielą się na heads części.
+
+  example attention_size(TableSize(rows: 5, cols: 4), 2, 5) == TableSize(rows: 5, cols: 4)
+  example attention_size(TableSize(rows: 6, cols: 4), 3, 5) == WrongStep(step: 5, reason: "6 × 4, a 4 kolumn nie dzieli się na 3 części")
+
+  if size.cols % heads != 0
+    return WrongStep(step: number, reason: size_text(size) + ", a " + to_string(size.cols) + " kolumn nie dzieli się na " + to_string(heads) + " części")
+  return size
 
 fn same_size(a: TableSize, b: TableSize, number: Int(value >= 0)) -> TableSize | StepError
   if a != b
@@ -93,6 +135,69 @@ fn step_values(steps: List<Step>, weights: List<Float>) -> List<Table>
     values = values + [step_result(step, values, weights, first)]
     first = first + learned_count(step)
   return values
+
+fn grown_values(steps: List<Step>, weights: List<Float>, before: List<Table>) -> List<Table>
+  var values = []
+  var first = 0
+  var number = 0
+  for step in steps
+    values = values + [grown_result(step, values, at(before, number), weights, first)]
+    first = first + learned_count(step)
+    number = number + 1
+  return values
+
+fn grown_result(step: Step, values: List<Table>, old: Table, weights: List<Float>, first: Int) -> Table
+  desc
+    Wynik działania dla dłuższego tekstu, gdy old to jego wynik dla krótszego. Wcześniejsze wiersze się nie
+    zmieniają, więc liczy tylko nowe i dopisuje je do old.
+
+  done = old.rows
+  match step
+    Data s => return s.table
+    Learned => return old
+    Dense s =>
+      table = at(values, s.weights)
+      return grown(old, dense_from(at(values, s.inputs), table, at(values, s.bias).values, done))
+    Add s => return grown(old, pair_sums(later_values(at(values, s.a), done), later_values(at(values, s.b), done)))
+    Relu s => return grown(old, positive_parts(later_values(at(values, s.input), done)))
+    Sigmoid s => return grown(old, sigmoids(later_values(at(values, s.input), done)))
+    Embedding s => return grown(old, embedded(at(values, s.table), later_numbers(s.numbers, done)))
+    LayerNorm s =>
+      input = at(values, s.input)
+      cols = input.cols
+      rows = later_values(input, done)
+      even = evened(rows, spreads(rows, cols), cols)
+      return grown(old, leveled(even, at(values, s.scales).values, at(values, s.shifts).values))
+    Columns s => return grown(old, columns_from(at(values, s.input), s.first, s.count, done))
+    AttentionShares s =>
+      query = at(values, s.query)
+      return grown(old, shares_from(query, at(values, s.key).values, s.heads, s.length, done / s.heads))
+    AttentionMix s => return grown(old, mix_from(at(values, s.shares).values, at(values, s.value), s.heads, s.length, done))
+    // Jedna liczba z całej tablicy, a Dropout losuje według miejsca w całej tablicy, więc te liczą się od nowa.
+    _ => return step_result(step, values, weights, first)
+
+fn later_values(table: Table, first: Int) -> List<Float>
+  desc Liczby wierszy table od wiersza o numerze first.
+
+  example later_values(Table(rows: 3, cols: 1, values: [1, 2, 3]), 1) == [2, 3]
+
+  cols = table.cols
+  return part(table.values, first * cols, (table.rows - first) * cols)
+
+fn later_numbers(numbers: List<Int>, first: Int) -> List<Int>
+  example later_numbers([4, 5, 6], 1) == [5, 6]
+
+  var out = []
+  var i = first
+  while i < len(numbers)
+    out = out + [at(numbers, i)]
+    i = i + 1
+  return out
+
+fn grown(old: Table, more: List<Float>) -> Table
+  example grown(Table(rows: 1, cols: 2, values: [1, 2]), [3, 4]) == Table(rows: 2, cols: 2, values: [1, 2, 3, 4])
+
+  return Table(rows: old.rows + len(more) / old.cols, cols: old.cols, values: old.values + more)
 
 fn step_result(step: Step, values: List<Table>, weights: List<Float>, first: Int) -> Table
   desc Wynik działania. Wcześniejsze mają wyniki values, a wagi działania Learned zaczynają się od numeru first.
@@ -115,6 +220,26 @@ fn step_result(step: Step, values: List<Table>, weights: List<Float>, first: Int
       return input with values: sigmoids(input.values)
     MeanSquareError s => return one_number(square_error(at(values, s.guess).values, at(values, s.target).values))
     CrossEntropy s => return one_number(class_error(at(values, s.scores), s.labels))
+    Embedding s =>
+      table = at(values, s.table)
+      return Table(rows: len(s.numbers), cols: table.cols, values: embedded(table, s.numbers))
+    LayerNorm s =>
+      input = at(values, s.input)
+      cols = input.cols
+      even = evened(input.values, spreads(input.values, cols), cols)
+      return input with values: leveled(even, at(values, s.scales).values, at(values, s.shifts).values)
+    Columns s =>
+      input = at(values, s.input)
+      return Table(rows: input.rows, cols: s.count, values: columns_of(input, s.first, s.count))
+    AttentionShares s =>
+      query = at(values, s.query)
+      return Table(rows: query.rows * s.heads, cols: s.length, values: attention_shares(query, at(values, s.key).values, s.heads, s.length))
+    AttentionMix s =>
+      value = at(values, s.value)
+      return value with values: attention_mix(at(values, s.shares).values, value, s.heads, s.length)
+    Dropout s =>
+      input = at(values, s.input)
+      return input with values: dropped(input.values, s.rate, s.seed)
 
 fn one_number(x: Float) -> Table
   return Table(rows: 1, cols: 1, values: [x])
@@ -126,27 +251,39 @@ fn dense_values(inputs: Table, weights: Table, bias: List<Float>) -> List<Float>
 
   example dense_values(Table(rows: 1, cols: 2, values: [3, 4]), Table(rows: 2, cols: 2, values: [1, 0, 1, 1]), [0.5, 0]) == [3.5, 7]
 
+  return dense_from(inputs, weights, bias, 0)
+
+fn dense_from(inputs: Table, weights: Table, bias: List<Float>, first: Int) -> List<Float>
+  desc Wiersze {dense_values} od wiersza inputs o numerze first.
+
   outputs = weights.rows
   cols = inputs.cols
   numbers = weights.values
   rows = inputs.values
   count = inputs.rows * outputs
   var out = []
-  var i = 0
+  var i = first * outputs
   while i < count
     o = i % outputs
     out = out + [at(bias, o) + dot(numbers, o * cols, rows, i / outputs * cols, cols)]
     i = i + 1
   return out
 
+// Pętle po 256 liczb w obrocie, bo pętlę z drugą pętlą w środku Sowa dzieli między rdzenie, a pętli po jednej
+// liczbie nie.
 fn pair_sums(a: List<Float>, b: List<Float>) -> List<Float>
   example pair_sums([1, 2], [10, 20]) == [11, 22]
 
   count = len(a)
+  groups = (count + 255) / 256
   var out = []
   var i = 0
-  while i < count
-    out = out + [at(a, i) + at(b, i)]
+  while i < groups
+    var x = i * 256
+    end = min(x + 256, count)
+    while x < end
+      out = out + [at(a, x) + at(b, x)]
+      x = x + 1
     i = i + 1
   return out
 
@@ -154,10 +291,15 @@ fn positive_parts(values: List<Float>) -> List<Float>
   example positive_parts([-1, 2]) == [0, 2]
 
   count = len(values)
+  groups = (count + 255) / 256
   var out = []
   var i = 0
-  while i < count
-    out = out + [max(at(values, i), 0)]
+  while i < groups
+    var x = i * 256
+    end = min(x + 256, count)
+    while x < end
+      out = out + [max(at(values, x), 0)]
+      x = x + 1
     i = i + 1
   return out
 
@@ -186,13 +328,230 @@ fn class_error(scores: Table, labels: List<Int>) -> Float
 
   example round(class_error(Table(rows: 2, cols: 2, values: [3, 3, 0, 0]), [0, 1]), 12) == 0.69314718056
 
+  // Najpierw błąd każdego wiersza, bo taką pętlę Sowa dzieli między rdzenie, a potem suma po kolei.
   cols = scores.cols
-  var total = 0.0
+  var errors = []
   var row = 0
   while row < scores.rows
-    total = total + token_error(scores.values, row * cols, cols, at(labels, row))
+    errors = errors + [token_error(scores.values, row * cols, cols, at(labels, row))]
     row = row + 1
+  var total = 0.0
+  for error in errors
+    total = total + error
   return total / scores.rows
+
+fn embedded(table: Table, numbers: List<Int>) -> List<Float>
+  desc Wiersze table o numerach z numbers, jeden za drugim.
+
+  example embedded(Table(rows: 3, cols: 2, values: [1, 2, 3, 4, 5, 6]), [2, 0, 2]) == [5, 6, 1, 2, 5, 6]
+
+  cols = table.cols
+  var out = []
+  for number in numbers
+    var x = number * cols
+    while x < number * cols + cols
+      out = out + [at(table.values, x)]
+      x = x + 1
+  return out
+
+fn spreads(values: List<Float>, cols: Int) -> List<Float>
+  desc Odchylenie standardowe każdego wiersza. Mała liczba pod pierwiastkiem chroni przed dzieleniem przez zero.
+
+  example spreads([1, 3, 5, 5], 2).map(spread => round(spread, 5)) == [1, 0.00316]
+
+  rows = len(values) / cols
+  var out = []
+  var i = 0
+  while i < rows
+    mean = mean_of(values, i * cols, cols)
+    var total = 0.0
+    var x = i * cols
+    while x < i * cols + cols
+      total = total + (at(values, x) - mean) * (at(values, x) - mean)
+      x = x + 1
+    out = out + [sqrt(total / cols + 0.00001)]
+    i = i + 1
+  return out
+
+fn mean_of(values: List<Float>, start: Int, count: Int) -> Float
+  var total = 0.0
+  var i = start
+  while i < start + count
+    total = total + at(values, i)
+    i = i + 1
+  return total / count
+
+fn evened(values: List<Float>, spread: List<Float>, cols: Int) -> List<Float>
+  desc Wiersze przesunięte i podzielone tak, że każdy ma średnią 0 i odchylenie 1.
+
+  example evened([1, 5, 7, 7], [2, 1], 2) == [-1, 1, 0, 0]
+
+  rows = len(values) / cols
+  var out = []
+  var i = 0
+  while i < rows
+    mean = mean_of(values, i * cols, cols)
+    var x = i * cols
+    while x < i * cols + cols
+      out = out + [(at(values, x) - mean) / at(spread, i)]
+      x = x + 1
+    i = i + 1
+  return out
+
+fn leveled(values: List<Float>, scales: List<Float>, shifts: List<Float>) -> List<Float>
+  desc Każda kolumna pomnożona przez swoją liczbę ze scales i przesunięta o swoją liczbę z shifts.
+
+  example leveled([1, 2, 3, 4], [1, 10], [0, 5]) == [1, 25, 3, 45]
+
+  cols = len(scales)
+  rows = len(values) / cols
+  var out = []
+  var i = 0
+  while i < rows
+    var x = 0
+    while x < cols
+      out = out + [at(values, i * cols + x) * at(scales, x) + at(shifts, x)]
+      x = x + 1
+    i = i + 1
+  return out
+
+fn columns_of(input: Table, first: Int, count: Int) -> List<Float>
+  example columns_of(Table(rows: 2, cols: 3, values: [1, 2, 3, 4, 5, 6]), 1, 2) == [2, 3, 5, 6]
+
+  return columns_from(input, first, count, 0)
+
+fn columns_from(input: Table, first: Int, count: Int, row: Int) -> List<Float>
+  desc Wiersze {columns_of} od wiersza input o numerze row.
+
+  cols = input.cols
+  var out = []
+  var i = row
+  while i < input.rows
+    var x = i * cols + first
+    while x < i * cols + first + count
+      out = out + [at(input.values, x)]
+      x = x + 1
+    i = i + 1
+  return out
+
+// Atencja. Wiersz query to to, czego token szuka, key to to, czym się zgłasza, a value to, co przekazuje. Każdy
+// wiersz jest podzielony na heads części i każda część działa osobno. Wiersze tworzą kawałki tekstu po length
+// tokenów, tylko ostatni może być krótszy, i token patrzy tylko na swój kawałek.
+fn attention_shares(query: Table, key: List<Float>, heads: Int, length: Int) -> List<Float>
+  desc
+    Jak bardzo token patrzy na każdy token swojego kawałka tekstu. Udziały dają razem 1, a dla późniejszych tokenów
+    są zerami, bo model ma zgadywać następny, a nie go podejrzeć.
+
+  example attention_shares(Table(rows: 2, cols: 1, values: [1, 1]), [0, 0], 1, 2) == [1, 0, 0.5, 0.5]
+
+  return shares_from(query, key, heads, length, 0)
+
+fn shares_from(query: Table, key: List<Float>, heads: Int, length: Int, first: Int) -> List<Float>
+  desc Wiersze {attention_shares} od wiersza query o numerze first.
+
+  count = query.rows * heads
+  var out = []
+  var i = first * heads
+  while i < count
+    out = out + one_look(query, key, i / heads, i % heads, heads, length)
+    i = i + 1
+  return out
+
+fn one_look(query: Table, key: List<Float>, row: Int, head: Int, heads: Int, length: Int) -> List<Float>
+  width = query.cols
+  cols = width / heads
+  scale = 1 / sqrt(to_float(cols))
+  var scores = []
+  var other = row - row % length
+  while other <= row
+    scores = scores + [scale * dot(query.values, row * width + head * cols, key, other * width + head * cols, cols)]
+    other = other + 1
+  return shares(scores, 0, len(scores)) + zeros(length - len(scores))
+
+fn attention_mix(shares: List<Float>, value: Table, heads: Int, length: Int) -> List<Float>
+  desc To, co tokeny przekazują, zsumowane według udziałów.
+
+  example attention_mix([1, 0, 0.5, 0.5], Table(rows: 2, cols: 1, values: [2, 4]), 1, 2) == [2, 3]
+
+  return mix_from(shares, value, heads, length, 0)
+
+fn mix_from(shares: List<Float>, value: Table, heads: Int, length: Int, first: Int) -> List<Float>
+  desc Wiersze {attention_mix} od wiersza value o numerze first.
+
+  width = value.cols
+  cols = width / heads
+  count = value.rows * heads
+  var out = []
+  var i = first * heads
+  while i < count
+    row = i / heads
+    place = (row - row % length) * width + i % heads * cols
+    out = out + blend(shares, i * length, 1, value.values, place, width, row % length + 1, cols)
+    i = i + 1
+  return out
+
+// Po cztery wiersze naraz, bo wtedy rzadziej czyta i zapisuje wynik. Wynik jest taki sam jak przy dodawaniu
+// iloczynów po jednym, od pierwszego wiersza.
+fn blend(scales: List<Float>, first: Int, step: Int, values: List<Float>, place: Int, stride: Int, count: Int, cols: Int) -> List<Float>
+  desc
+    Suma count wierszy po cols liczb, każdy pomnożony przez swoją liczbę ze scales. Pierwszy wiersz zaczyna się
+    w place, a następny stride dalej. Pierwszy mnożnik stoi w first, a następny step dalej.
+
+  example blend([9, 1, 9, 10, 9, 100, 9, 1000, 9, 10000], 1, 2, [9, 1, 2, 9, 3, 4, 9, 5, 6, 9, 7, 8, 9, 9, 9], 1, 3, 5, 2) == [97531, 98642]
+
+  var out = zeros(cols)
+  var i = 0
+  while i + 3 < count
+    a = place + i * stride
+    b = a + stride
+    c = b + stride
+    d = c + stride
+    from = first + i * step
+    a_scale = at(scales, from)
+    b_scale = at(scales, from + step)
+    c_scale = at(scales, from + 2 * step)
+    d_scale = at(scales, from + 3 * step)
+    var x = 0
+    while x < cols
+      out = replace_at(out, x, at(out, x) + a_scale * at(values, a + x) + b_scale * at(values, b + x) + c_scale * at(values, c + x) + d_scale * at(values, d + x))
+      x = x + 1
+    i = i + 4
+  while i < count
+    a = place + i * stride
+    a_scale = at(scales, first + i * step)
+    var x = 0
+    while x < cols
+      out = replace_at(out, x, at(out, x) + a_scale * at(values, a + x))
+      x = x + 1
+    i = i + 1
+  return out
+
+// Ten sam seed wyrzuca liczby z tych samych miejsc, więc poprawki, które wracają tą samą drogą, nie muszą ich
+// pamiętać.
+fn dropped(values: List<Float>, rate: Float, seed: Int) -> List<Float>
+  desc Zeruje losowe liczby, średnio rate z nich, a resztę powiększa tak, żeby średnia się nie zmieniła.
+
+  example dropped([1, 2], 0, 1) == [1, 2]
+
+  if rate == 0
+    return values
+  count = len(values)
+  groups = (count + 127) / 128
+  var out = []
+  var i = 0
+  while i < groups
+    var state = mix(seed, i)
+    var x = i * 128
+    end = min(x + 128, count)
+    while x < end
+      state = next_random(state)
+      if to_float(state) < rate * 2147483647
+        out = out + [0.0]
+      else
+        out = out + [at(values, x) / (1 - rate)]
+      x = x + 1
+    i = i + 1
+  return out
 
 fn step_slopes(steps: List<Step>, weights: List<Float>) -> List<Float>
   learning = depends_on_weights(steps)
@@ -206,8 +565,12 @@ fn step_slopes(steps: List<Step>, weights: List<Float>) -> List<Float>
   slopes = replace_at(slopes, last, [1.0])
   var i = last
   while i >= 0
+    step = at(steps, i)
     if at(learning, i) && len(at(slopes, i)) > 0
-      slopes = passed_back(at(steps, i), i, values, learning, slopes)
+      slopes = passed_back(step, i, values, learning, slopes)
+      // Poprawki wyniku już oddane, więc pamięć na nie można zwolnić. Zostają tylko poprawki wag.
+      if learned_count(step) == 0
+        slopes = replace_at(slopes, i, zeros(0))
     i = i - 1
   var out = []
   i = 0
@@ -244,15 +607,13 @@ fn passed_back(step: Step, number: Int, values: List<Table>, learning: List<Bool
     Dense s =>
       inputs = at(values, s.inputs)
       table = at(values, s.weights)
-      // Poprawki wyniku po kolumnach: najpierw pierwsza kolumna dla każdego wiersza, potem druga.
-      across = swapped(slope, inputs.rows, table.rows)
       var out = slopes
       if at(learning, s.weights)
-        out = with_slope(out, s.weights, weighted_rows(across, inputs.values, inputs.rows, inputs.cols))
+        out = with_slope(out, s.weights, weight_slopes(slope, table.rows, inputs))
       if at(learning, s.bias)
-        out = with_slope(out, s.bias, row_sums(across, inputs.rows))
+        out = with_slope(out, s.bias, column_sums(slope, table.rows))
       if at(learning, s.inputs)
-        out = with_slope(out, s.inputs, dense_input_slopes(slope, table))
+        out = with_slope(out, s.inputs, input_slopes(slope, table))
       return out
     Add s =>
       var out = slopes
@@ -274,6 +635,42 @@ fn passed_back(step: Step, number: Int, values: List<Table>, learning: List<Bool
         out = with_slope(out, s.target, differences(guess, target, -scale))
       return out
     CrossEntropy s => return with_slope(slopes, s.scores, class_slopes(at(values, s.scores), s.labels, at(slope, 0)))
+    Embedding s => return with_slope(slopes, s.table, embedding_slopes(slope, s.numbers, at(values, s.table)))
+    LayerNorm s =>
+      input = at(values, s.input)
+      cols = input.cols
+      spread = spreads(input.values, cols)
+      even = evened(input.values, spread, cols)
+      var out = slopes
+      if at(learning, s.scales)
+        out = with_slope(out, s.scales, scale_slopes(slope, even, cols))
+      if at(learning, s.shifts)
+        out = with_slope(out, s.shifts, column_sums(slope, cols))
+      if at(learning, s.input)
+        out = with_slope(out, s.input, norm_input_slopes(slope, even, spread, at(values, s.scales).values))
+      return out
+    Columns s =>
+      input = at(values, s.input)
+      return with_slope(slopes, s.input, placed_columns(slope, input.cols, s.first, s.count))
+    AttentionShares s =>
+      query = at(values, s.query)
+      key = at(values, s.key)
+      scores = score_slopes(at(values, number).values, slope, s.length, query.cols / s.heads)
+      var out = slopes
+      if at(learning, s.query)
+        out = with_slope(out, s.query, query_slopes(scores, key, s.heads, s.length))
+      if at(learning, s.key)
+        out = with_slope(out, s.key, key_slopes(scores, query, s.heads, s.length))
+      return out
+    AttentionMix s =>
+      value = at(values, s.value)
+      var out = slopes
+      if at(learning, s.shares)
+        out = with_slope(out, s.shares, share_slopes(slope, value, s.heads, s.length))
+      if at(learning, s.value)
+        out = with_slope(out, s.value, value_slopes(slope, at(values, s.shares).values, value.cols, s.heads, s.length))
+      return out
+    Dropout s => return with_slope(slopes, s.input, dropped(slope, s.rate, s.seed))
 
 fn with_slope(slopes: List<List<Float>>, number: Int, slope: List<Float>) -> List<List<Float>>
   desc Dodaje slope do poprawek działania o numerze number.
@@ -285,41 +682,39 @@ fn with_slope(slopes: List<List<Float>>, number: Int, slope: List<Float>) -> Lis
     return replace_at(slopes, number, slope)
   return replace_at(slopes, number, pair_sums(at(slopes, number), slope))
 
-fn swapped(values: List<Float>, rows: Int, cols: Int) -> List<Float>
-  desc Tablica rows × cols czytana po kolumnach: najpierw cała pierwsza kolumna, potem druga.
+fn weight_slopes(slope: List<Float>, outputs: Int, inputs: Table) -> List<Float>
+  desc Poprawki wag {dense}, która z inputs zrobiła outputs kolumn: każdy wiersz inputs razy poprawki jego wyniku.
 
-  example swapped([1, 2, 3, 4, 5, 6], 2, 3) == [1, 4, 2, 5, 3, 6]
+  example weight_slopes([1, 2, 10, 20], 2, Table(rows: 2, cols: 2, values: [3, 4, 5, 6])) == [53, 64, 106, 128]
 
-  count = rows * cols
+  cols = inputs.cols
   var out = []
-  var i = 0
-  while i < count
-    out = out + [at(values, i % rows * cols + i / rows)]
-    i = i + 1
+  var o = 0
+  while o < outputs
+    out = out + blend(slope, o, outputs, inputs.values, 0, cols, inputs.rows, cols)
+    o = o + 1
   return out
 
-fn dense_input_slopes(slope: List<Float>, weights: Table) -> List<Float>
+fn input_slopes(slope: List<Float>, weights: Table) -> List<Float>
   desc Poprawki wejścia {dense}: wiersz poprawek wyniku razy każda kolumna weights.
 
-  example dense_input_slopes([1, 10], Table(rows: 2, cols: 2, values: [1, 2, 3, 4])) == [31, 42]
+  example input_slopes([1, 10], Table(rows: 2, cols: 2, values: [1, 2, 3, 4])) == [31, 42]
 
   outputs = weights.rows
   cols = weights.cols
-  numbers = weights.values
-  count = len(slope) / outputs * cols
+  rows = len(slope) / outputs
   var out = []
   var i = 0
-  while i < count
-    row = i / cols
-    column = i % cols
-    var total = 0.0
-    var o = 0
-    while o < outputs
-      total = total + at(slope, row * outputs + o) * at(numbers, o * cols + column)
-      o = o + 1
-    out = out + [total]
+  while i < rows
+    out = out + blend(slope, i * outputs, 1, weights.values, 0, cols, outputs, cols)
     i = i + 1
   return out
+
+fn column_sums(values: List<Float>, cols: Int) -> List<Float>
+  example column_sums([1, 2, 3, 4, 5, 6], 2) == [9, 12]
+
+  rows = len(values) / cols
+  return blend(repeated(1, rows), 0, 1, values, 0, cols, rows, cols)
 
 fn relu_slopes(slope: List<Float>, values: List<Float>) -> List<Float>
   desc Poprawki wejścia {relu}: tam, gdzie wejście nie jest dodatnie, zero.
@@ -327,13 +722,18 @@ fn relu_slopes(slope: List<Float>, values: List<Float>) -> List<Float>
   example relu_slopes([5, 6], [-1, 2]) == [0, 6]
 
   count = len(slope)
+  groups = (count + 255) / 256
   var out = []
   var i = 0
-  while i < count
-    if at(values, i) > 0
-      out = out + [at(slope, i)]
-    else
-      out = out + [0.0]
+  while i < groups
+    var x = i * 256
+    end = min(x + 256, count)
+    while x < end
+      if at(values, x) > 0
+        out = out + [at(slope, x)]
+      else
+        out = out + [0.0]
+      x = x + 1
     i = i + 1
   return out
 
@@ -384,65 +784,167 @@ fn class_slopes(scores: Table, labels: List<Int>, slope: Float) -> List<Float>
     row = row + 1
   return out
 
-fn weighted_rows(errors: List<Float>, values: List<Float>, rows: Int, cols: Int) -> List<Float>
-  desc Suma wierszy z values pomnożonych przez kolejne błędy. Każde rows błędów daje osobną sumę.
+fn embedding_slopes(slope: List<Float>, numbers: List<Int>, table: Table) -> List<Float>
+  desc Poprawki tablicy {Embedding}: każdy wiersz zbiera poprawki ze wszystkich miejsc, w których był użyty.
 
-  example weighted_rows([1, 10, 0, 2], [1, 2, 3, 4], 2, 2) == [31, 42, 6, 8]
+  example embedding_slopes([1, 2, 10, 20], [1, 1], Table(rows: 2, cols: 2, values: [0, 0, 0, 0])) == [0, 0, 11, 22]
 
-  count = len(errors) / rows
+  cols = table.cols
+  var out = zeros(table.rows * cols)
+  var i = 0
+  while i < len(numbers)
+    row = at(numbers, i) * cols
+    var x = 0
+    while x < cols
+      out = replace_at(out, row + x, at(out, row + x) + at(slope, i * cols + x))
+      x = x + 1
+    i = i + 1
+  return out
+
+fn scale_slopes(slope: List<Float>, even: List<Float>, cols: Int) -> List<Float>
+  desc Poprawki mnożników {LayerNorm}. even to wiersze po normalizacji, a przed mnożnikami.
+
+  example scale_slopes([1, 2, 3, 4], [10, 10, 1, 2], 2) == [13, 28]
+
+  rows = len(even) / cols
+  var out = []
+  var x = 0
+  while x < cols
+    var total = 0.0
+    var i = 0
+    while i < rows
+      total = total + at(slope, i * cols + x) * at(even, i * cols + x)
+      i = i + 1
+    out = out + [total]
+    x = x + 1
+  return out
+
+fn norm_input_slopes(slope: List<Float>, even: List<Float>, spread: List<Float>, scales: List<Float>) -> List<Float>
+  desc Poprawki wejścia {LayerNorm}. Zmiana jednej liczby zmienia też średnią i odchylenie jej wiersza.
+
+  cols = len(scales)
+  rows = len(spread)
+  var out = []
+  var i = 0
+  while i < rows
+    start = i * cols
+    var mean = 0.0
+    var along = 0.0
+    var x = 0
+    while x < cols
+      error = at(slope, start + x) * at(scales, x)
+      mean = mean + error / cols
+      along = along + error * at(even, start + x) / cols
+      x = x + 1
+    x = 0
+    while x < cols
+      error = at(slope, start + x) * at(scales, x)
+      out = out + [(error - mean - along * at(even, start + x)) / at(spread, i)]
+      x = x + 1
+    i = i + 1
+  return out
+
+fn placed_columns(slope: List<Float>, cols: Int, first: Int, count: Int) -> List<Float>
+  desc Poprawki wejścia {Columns}: poprawki wyniku na swoich miejscach, a w pozostałych kolumnach zera.
+
+  example placed_columns([7, 8], 3, 1, 1) == [0, 7, 0, 0, 8, 0]
+
+  rows = len(slope) / count
+  var out = []
+  var i = 0
+  while i < rows
+    out = out + zeros(first) + part(slope, i * count, count) + zeros(cols - first - count)
+    i = i + 1
+  return out
+
+fn score_slopes(shares: List<Float>, slope: List<Float>, length: Int, cols: Int) -> List<Float>
+  desc
+    Poprawki iloczynów query i key, z których {AttentionShares} liczy udziały. Większy iloczyn zabiera udział
+    innym tokenom.
+
+  example score_slopes([0.5, 0.5], [3, 1], 2, 4) == [0.25, -0.25]
+
+  scale = 1 / sqrt(to_float(cols))
+  rows = len(shares) / length
+  var out = []
+  var i = 0
+  while i < rows
+    start = i * length
+    mean = dot(shares, start, slope, start, length)
+    var x = 0
+    while x < length
+      out = out + [scale * at(shares, start + x) * (at(slope, start + x) - mean)]
+      x = x + 1
+    i = i + 1
+  return out
+
+fn query_slopes(scores: List<Float>, key: Table, heads: Int, length: Int) -> List<Float>
+  desc Poprawki query: suma key tokenów, na które token patrzy, razy poprawki iloczynów.
+
+  width = key.cols
+  cols = width / heads
+  count = key.rows * heads
   var out = []
   var i = 0
   while i < count
-    out = out + weighted_sum(errors, i * rows, values, rows, cols)
+    row = i / heads
+    head = i % heads
+    place = row % length
+    out = out + blend(scores, i * length, 1, key.values, (row - place) * width + head * cols, width, place + 1, cols)
     i = i + 1
   return out
 
-fn weighted_sum(errors: List<Float>, start: Int, values: List<Float>, rows: Int, cols: Int) -> List<Float>
-  desc Jedna z tych sum. Dodaje po cztery wiersze naraz, bo wtedy rzadziej czyta i zapisuje wynik.
+fn key_slopes(scores: List<Float>, query: Table, heads: Int, length: Int) -> List<Float>
+  desc Poprawki key. Na token patrzą tylko tokeny od niego do końca kawałka.
 
-  example weighted_sum([7, 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000], 1, [1, 2, 3, 4, 5, 6, 7, 8, 9], 9, 1) == [987654321]
-
-  var out = zeros(cols)
-  var i = 0
-  while i + 3 < rows
-    a = i * cols
-    b = a + cols
-    c = b + cols
-    d = c + cols
-    a_error = at(errors, start + i)
-    b_error = at(errors, start + i + 1)
-    c_error = at(errors, start + i + 2)
-    d_error = at(errors, start + i + 3)
-    var x = 0
-    while x < cols
-      out = replace_at(out, x, at(out, x) + a_error * at(values, a + x) + b_error * at(values, b + x) + c_error * at(values, c + x) + d_error * at(values, d + x))
-      x = x + 1
-    i = i + 4
-  while i < rows
-    first = i * cols
-    error = at(errors, start + i)
-    var x = 0
-    while x < cols
-      out = replace_at(out, x, at(out, x) + error * at(values, first + x))
-      x = x + 1
-    i = i + 1
-  return out
-
-fn row_sums(values: List<Float>, cols: Int) -> List<Float>
-  desc Suma każdych cols kolejnych liczb.
-
-  example row_sums([1, 2, 3, 4, 5, 6], 2) == [3, 7, 11]
-
-  count = len(values) / cols
+  width = query.cols
+  cols = width / heads
+  count = query.rows * heads
   var out = []
-  var row = 0
-  while row < count
-    start = row * cols
-    var total = 0.0
-    var x = 0
-    while x < cols
-      total = total + at(values, start + x)
-      x = x + 1
-    out = out + [total]
-    row = row + 1
+  var i = 0
+  while i < count
+    row = i / heads
+    head = i % heads
+    place = row % length
+    later = min(length - place, query.rows - row)
+    out = out + blend(scores, i * length + place, heads * length, query.values, row * width + head * cols, width, later, cols)
+    i = i + 1
+  return out
+
+fn share_slopes(slope: List<Float>, value: Table, heads: Int, length: Int) -> List<Float>
+  desc Poprawki udziałów w {AttentionMix}: poprawka wyniku razy value tokenu, na który token patrzy.
+
+  width = value.cols
+  cols = width / heads
+  count = value.rows * heads
+  var out = []
+  var i = 0
+  while i < count
+    row = i / heads
+    place = (row - row % length) * width + i % heads * cols
+    var other = 0
+    while other <= row % length
+      out = out + [dot(slope, i * cols, value.values, place + other * width, cols)]
+      other = other + 1
+    while other < length
+      out = out + [0.0]
+      other = other + 1
+    i = i + 1
+  return out
+
+fn value_slopes(slope: List<Float>, shares: List<Float>, width: Int, heads: Int, length: Int) -> List<Float>
+  desc Poprawki value: poprawki wyników tokenów, które na ten token patrzą, razy ich udziały.
+
+  cols = width / heads
+  count = len(shares) / length
+  rows = count / heads
+  var out = []
+  var i = 0
+  while i < count
+    row = i / heads
+    head = i % heads
+    place = row % length
+    later = min(length - place, rows - row)
+    out = out + blend(shares, i * length + place, heads * length, slope, row * width + head * cols, width, later, cols)
+    i = i + 1
   return out

@@ -19,10 +19,28 @@ więc lista nie ma pętli. Jedno działanie może być użyte kilka razy, np. we
 | `Sigmoid(input)` | `sigmoid` każdej liczby | |
 | `MeanSquareError(guess, target)` | 1 × 1: średni kwadrat różnicy | ten sam rozmiar |
 | `CrossEntropy(scores, labels)` | 1 × 1: średni ln(1 / szansa) właściwej klasy, gdy szanse w wierszu liczy `softmax` | jedna klasa na wiersz, od 0 do liczby kolumn - 1 |
+| `Embedding(table, numbers)` | wiersz `table` o każdym numerze z `numbers`, po kolei, np. opis każdego tokenu tekstu | numery od 0 do liczby wierszy `table` - 1 |
+| `LayerNorm(input, scales, shifts)` | każdy wiersz przesunięty i podzielony tak, że ma średnią 0 i odchylenie 1, a potem każda kolumna razy swoją liczbę ze `scales` i plus swoją z `shifts`, tak jak `torch.nn.LayerNorm` | `scales` i `shifts` to 1 × liczba kolumn `input` |
+| `Columns(input, first, count)` | `count` kolumn od kolumny `first` | `input` ma tyle kolumn |
+| `AttentionShares(query, key, heads, length)` | atencja: jak bardzo każdy wiersz patrzy na każdy wiersz swojego kawałka, opis niżej | `query` i `key` mają ten sam rozmiar, a kolumny dzielą się na `heads` części |
+| `AttentionMix(shares, value, heads, length)` | wiersze `value` zsumowane według udziałów z `AttentionShares`, osobno w każdej części kolumn | `value` dzieli się tak jak wyżej, a `shares` ma rozmiar wyniku `AttentionShares` |
+| `Dropout(input, rate, seed)` | każda liczba zamieniona na 0 z szansą `rate`, a reszta podzielona przez 1 - `rate`, więc średnia się nie zmienia; ten sam `seed` daje te same zera | |
 
 `Learned` biorą wagi po kolei: pierwsze bierze początek listy, a następne kolejne liczby. Gdy wag zostanie więcej,
 niż biorą wszystkie `Learned`, wynikiem jest `ExtraWeights`. Inny błąd w liście to `WrongStep` z numerem działania i
 opisem.
+
+### Atencja
+
+Wiersze `query`, `key` i `value` to tokeny kilku kawałków tekstu po `length` tokenów, jeden kawałek za drugim.
+Tylko ostatni kawałek może być krótszy.
+Kolumny dzielą się na `heads` równych części i każda część liczy się osobno, jak w `torch.nn.MultiheadAttention`.
+W części o `c` kolumnach token bierze iloczyn swojego wiersza `query` z wierszem `key` każdego tokenu, dzieli go
+przez √c i zamienia na udziały przez `softmax`. Patrzy tylko na siebie i na wcześniejsze tokeny swojego kawałka,
+bo model ma zgadywać następny token, a nie go podejrzeć. Późniejsze dostają udział 0.
+
+Wynik `AttentionShares` ma po `heads` wierszy na każdy token, jeden na każdą część, i `length` kolumn: udział
+każdego tokenu kawałka. `AttentionMix` sumuje według nich wiersze `value`, więc ma rozmiar `value`.
 
 ## Przykład
 
@@ -58,6 +76,33 @@ Sieć z jedną warstwą ukrytą, której uczy `train`, to:
 Data(inputs), Learned(neurons × inputs), Learned(1 × neurons), Dense(0, 1, 2), Sigmoid(3),
 Learned(outputs × neurons), Learned(1 × outputs), Dense(4, 5, 6), Data(targets), MeanSquareError(7, 8)
 ```
+
+## Model języka
+
+`train_text`, `text_error`, `next_chances` i `write_text` liczą model języka tą samą listą działań, którą buduje
+`text_steps`. Uczenie i pisanie tekstu idą więc przez ten sam kod: nie ma osobnej wersji modelu do nauki i do
+użycia. Lista wygląda tak, a wagi biorą kolejne `Learned` w tej kolejności:
+
+```
+Learned(tokens × width), Learned(window × width)     opis każdego tokenu i każdego miejsca w kawałku tekstu
+Embedding(0, tokeny), Embedding(1, miejsca), Add     wejście: opis tokenu plus opis jego miejsca
+layers razy:
+  LayerNorm, Dense(3 × width wyjść)                  query, key i value naraz
+  Columns × 3, AttentionShares, Dropout, AttentionMix
+  Dense(width wyjść), Dropout, Add(wejście warstwy)
+  LayerNorm, Dense(4 × width wyjść), Relu, Dense(width wyjść), Dropout, Add
+LayerNorm, Dense(tokens wyjść)                       liczba dla każdego możliwego następnego tokenu
+```
+
+`Dense` dla query, key i value nie ma własnego `bias`, więc dostaje `Data` z zerami. Przy nauce `train_text` dopisuje
+na koniec `CrossEntropy` z prawdziwymi następnymi tokenami i bierze `step_slopes`, a `Dropout` dostaje `rate` z
+planu. Przy pisaniu `rate` jest 0, a następny token losuje się z wyniku ostatniego działania dla ostatniego tokenu.
+
+Przy pisaniu kawałek ma zawsze `length` równe `window`, nawet gdy tekst jest krótszy. Nowy token dopisuje wtedy do
+wyniku każdego działania tylko nowe wiersze, a wcześniejsze się nie zmieniają. `grown_values` bierze je więc
+z poprzedniego tokenu i liczy tylko wiersze nowego, tak jak KV cache w innych bibliotekach. Wynik jest co do bitu
+taki sam jak przy liczeniu od nowa. Gdy tekst wyjdzie poza okno, pierwszy token kawałka się zmienia i każdy następny
+liczy się od nowa.
 
 ## Jak liczy `slopes`
 

@@ -86,3 +86,11 @@ fn natural_log(x: Float(value > 0)) -> Float
     out = out * t * t + 1 / to_float(i)
     i = i - 2
   return 2 * t * out + n * 0.6931471805599453
+
+fn repeated(number: Float, count: Int) -> List<Float>
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [number]
+    i = i + 1
+  return out

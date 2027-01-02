@@ -1,69 +1,7 @@
 // Model języka. Wszystkie wagi stoją w jednej liście: opisy tokenów, opisy miejsc w tekście, warstwy po kolei,
 // końcowa normalizacja i wyjście. Dzięki temu uczenie i zapis do pliku nie muszą znać budowy modelu.
+// Model to lista działań z {text_steps}, więc uczy się i pisze tym samym kodem co każda sieć z {step_values}.
 // Liczby dla kilku kawałków tekstu stoją w wierszach: najpierw wszystkie tokeny pierwszego kawałka, potem drugiego.
-
-type LayerPlaces
-  desc
-    Gdzie w liście wag zaczynają się części jednej warstwy. Normalizacja ma najpierw mnożniki, a za nimi
-    liczby do dodania.
-
-  first_norm: Int
-  look: Int
-  join: Int
-  join_bias: Int
-  second_norm: Int
-  wide: Int
-  wide_bias: Int
-  narrow: Int
-  narrow_bias: Int
-
-type LayerStates
-  desc
-    Wszystko, co warstwa policzyła po drodze. Uczenie wraca tą samą drogą, więc tego potrzebuje.
-    even i level to dane po normalizacji: even przed mnożnikami, a level po nich.
-
-  first_even: List<Float>
-  first_spread: List<Float>
-  first_level: List<Float>
-  asked: List<Float>
-  shares: List<Float>
-  mixed: List<Float>
-  second_even: List<Float>
-  second_spread: List<Float>
-  second_level: List<Float>
-  wide: List<Float>
-  out: List<Float>
-
-type TextStates
-  desc To samo dla całego modelu. scores to wyjście: liczba dla każdego tokenu, przed zamianą na szanse.
-
-  layers: List<LayerStates>
-  even: List<Float>
-  spread: List<Float>
-  level: List<Float>
-  scores: List<Float>
-
-type LayerSlopes
-  desc O ile zmienia się błąd, gdy rosną wagi warstwy i jej wejście.
-
-  weights: List<Float>
-  inputs: List<Float>
-
-fn layer_places(size: TextShape, number: Int) -> LayerPlaces
-  width = size.width
-  square = width * width
-  start = (size.tokens + size.window) * width + number * (12 * square + 10 * width)
-  look = start + 2 * width
-  join = look + 3 * square
-  second = join + square + width
-  wide = second + 2 * width
-  narrow = wide + 4 * square + 4 * width
-  return LayerPlaces(first_norm: start, look: look, join: join, join_bias: join + square, second_norm: second, wide: wide, wide_bias: wide + 4 * square, narrow: narrow, narrow_bias: narrow + 4 * square)
-
-fn end_place(size: TextShape) -> Int
-  desc Gdzie zaczyna się końcowa normalizacja, czyli to, co stoi za warstwami.
-
-  return layer_places(size, size.layers).first_norm
 
 fn start_weights(size: TextShape, seed: Int) -> List<Float>
   width = size.width
@@ -90,23 +28,116 @@ fn small_numbers(count: Int, seed: Int) -> List<Float>
     i = i + 1
   return out
 
-fn repeated(number: Float, count: Int) -> List<Float>
+fn text_steps(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>(len(value) > 0)
+  desc
+    Model jako lista działań. tokens to kilka kawałków tekstu, każdy po length tokenów, tylko ostatni może być
+    krótszy. Ostatnie działanie daje wyjście: liczbę dla każdego tokenu.
+
+  width = size.width
+  var steps = input_steps(size, tokens, length)
+  var layer = 0
+  while layer < size.layers
+    steps = steps + layer_steps(size, len(steps) - 1, length, dropout, mix(seed, layer))
+    layer = layer + 1
+  last = len(steps) - 1
+  return steps + [
+    Learned(rows: 1, cols: width),
+    Learned(rows: 1, cols: width),
+    LayerNorm(input: last, scales: last + 1, shifts: last + 2),
+    Learned(rows: size.tokens, cols: width),
+    Learned(rows: 1, cols: size.tokens),
+    Dense(inputs: last + 3, weights: last + 4, bias: last + 5),
+  ]
+
+fn input_steps(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0)) -> List<Step>(len(value) == 5)
+  desc Opis każdego tokenu na wejściu: opis samego tokenu i opis jego miejsca w kawałku tekstu, dodane do siebie.
+
+  return [
+    Learned(rows: size.tokens, cols: size.width),
+    Learned(rows: size.window, cols: size.width),
+    Embedding(table: 0, numbers: tokens),
+    Embedding(table: 1, numbers: place_numbers(len(tokens), length)),
+    Add(a: 2, b: 3),
+  ]
+
+fn place_numbers(count: Int(value > 0), length: Int(value > 0)) -> List<Int(value >= 0)>(len(value) == count)
+  desc Miejsce każdego tokenu w jego kawałku tekstu.
+
+  example place_numbers(5, 2) == [0, 1, 0, 1, 0]
+
   var out = []
   var i = 0
   while i < count
-    out = out + [number]
+    out = out + [i % length]
     i = i + 1
   return out
 
-fn next_scores(model: TextModel, text: List<Int>) -> List<Float>
-  tokens = model.size.tokens
-  length = min(len(text), model.size.window)
-  states = run_text(model.weights, model.size, fragments(text, [len(text) - length], length), length, 0, 0)
-  return part(states.scores, (length - 1) * tokens, tokens)
+// Warstwa ma dwie części i każda dodaje swój wynik do tego, co dostała. W pierwszej tokeny patrzą na wcześniejsze
+// (atencja), w drugiej każdy token osobno przechodzi przez małą sieć. Pierwsza robi z każdego tokenu trzy opisy:
+// czego szuka, czym się zgłasza i co przekazuje (query, key i value).
+fn layer_steps(size: TextShape, input: Int(value >= 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>
+  desc Działania jednej warstwy. input to numer działania z jej wejściem, a numery działań warstwy idą dalej.
 
-fn fragment_errors(model: TextModel, text: List<Int>, starts: List<Int>, length: Int) -> List<Float>
+  width = size.width
+  heads = size.heads
+  n = input + 1
+  return [
+    Learned(rows: 1, cols: width),
+    Learned(rows: 1, cols: width),
+    LayerNorm(input: input, scales: n, shifts: n + 1),
+    Learned(rows: 3 * width, cols: width),
+    Data(table: zero_row(3 * width)),
+    Dense(inputs: n + 2, weights: n + 3, bias: n + 4),
+    Columns(input: n + 5, first: 0, count: width),
+    Columns(input: n + 5, first: width, count: width),
+    Columns(input: n + 5, first: 2 * width, count: width),
+    AttentionShares(query: n + 6, key: n + 7, heads: heads, length: length),
+    Dropout(input: n + 9, rate: dropout, seed: mix(seed, 1)),
+    AttentionMix(shares: n + 10, value: n + 8, heads: heads, length: length),
+    Learned(rows: width, cols: width),
+    Learned(rows: 1, cols: width),
+    Dense(inputs: n + 11, weights: n + 12, bias: n + 13),
+    Dropout(input: n + 14, rate: dropout, seed: mix(seed, 2)),
+    Add(a: input, b: n + 15),
+    Learned(rows: 1, cols: width),
+    Learned(rows: 1, cols: width),
+    LayerNorm(input: n + 16, scales: n + 17, shifts: n + 18),
+    Learned(rows: 4 * width, cols: width),
+    Learned(rows: 1, cols: 4 * width),
+    Dense(inputs: n + 19, weights: n + 20, bias: n + 21),
+    Relu(input: n + 22),
+    Learned(rows: width, cols: 4 * width),
+    Learned(rows: 1, cols: width),
+    Dense(inputs: n + 23, weights: n + 24, bias: n + 25),
+    Dropout(input: n + 26, rate: dropout, seed: mix(seed, 3)),
+    Add(a: n + 16, b: n + 27),
+  ]
+
+fn zero_row(count: Int(value > 0)) -> Matrix(value.rows == 1 && value.cols == count)
+  desc Jeden wiersz zer, np. przesunięcie, którego model się nie uczy.
+
+  return Table(rows: 1, cols: count, values: zeros(count))
+
+fn next_scores(model: TextModel, text: List<Int(value >= 0)>(len(value) > 0)) -> List<Float>
   tokens = model.size.tokens
-  scores = run_text(model.weights, model.size, fragments(text, starts, length), length, 0, 0).scores
+  values = text_values(model, text, [])
+  scores = at(values, len(values) - 1)
+  return part(scores.values, (scores.rows - 1) * tokens, tokens)
+
+fn text_values(model: TextModel, text: List<Int(value >= 0)>(len(value) > 0), before: List<Table>) -> List<Table>
+  window = model.size.window
+  count = min(len(text), window)
+  // Kawałek ma length window także wtedy, gdy tekst jest krótszy. Dzięki temu wcześniejsze wiersze wyników się nie
+  // zmieniają, gdy tekst rośnie, i grown_values może je wziąć z before.
+  steps = text_steps(model.size, fragments(text, [len(text) - count], count), window, 0, 0)
+  if len(text) <= window && len(before) > 0
+    return grown_values(steps, model.weights, before)
+  return step_values(steps, model.weights)
+
+fn fragment_errors(model: TextModel, text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0)) -> List<Float>
+  tokens = model.size.tokens
+  values = step_values(text_steps(model.size, fragments(text, starts, length), length, 0, 0), model.weights)
+  scores = at(values, len(values) - 1).values
   actual = fragments(text, starts.map(start => start + 1), length)
   count = len(actual)
   var out = []
@@ -116,7 +147,7 @@ fn fragment_errors(model: TextModel, text: List<Int>, starts: List<Int>, length:
     i = i + 1
   return out
 
-fn fragments(text: List<Int>, starts: List<Int>, length: Int) -> List<Int>
+fn fragments(text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0)) -> List<Int(value >= 0)>(len(value) == len(starts) * length)
   desc Kawałki text po length tokenów, jeden za drugim.
 
   example fragments([5, 6, 7, 8], [2, 0], 2) == [7, 8, 5, 6]
@@ -129,510 +160,8 @@ fn fragments(text: List<Int>, starts: List<Int>, length: Int) -> List<Int>
       i = i + 1
   return out
 
-fn run_text(weights: List<Float>, size: TextShape, tokens: List<Int>, length: Int, dropout: Float, seed: Int) -> TextStates
-  desc Liczy wyjście modelu dla każdego tokenu. tokens to kilka kawałków tekstu, każdy po length tokenów.
-
-  width = size.width
-  end = end_place(size)
-  output = end + 2 * width
-  var values = described(weights, size, tokens, length)
-  var layers = []
-  var number = 0
-  while number < size.layers
-    layer = run_layer(weights, layer_places(size, number), size, values, length, dropout, mix(seed, number))
-    values = layer.out
-    layers = layers + [layer]
-    number = number + 1
-  spread = spreads(values, width)
-  even = evened(values, spread, width)
-  level = leveled(even, weights, end, width)
-  scores = weighted(level, width, weights, output, size.tokens, part(weights, output + size.tokens * width, size.tokens))
-  return TextStates(layers: layers, even: even, spread: spread, level: level, scores: scores)
-
-fn described(weights: List<Float>, size: TextShape, tokens: List<Int>, length: Int) -> List<Float>
-  desc Wejście pierwszej warstwy: opis tokenu dodany do opisu miejsca, w którym stoi.
-
-  width = size.width
-  count = len(tokens)
-  var out = []
-  var i = 0
-  while i < count
-    token = at(tokens, i) * width
-    place = (size.tokens + i % length) * width
-    var x = 0
-    while x < width
-      out = out + [at(weights, token + x) + at(weights, place + x)]
-      x = x + 1
-    i = i + 1
-  return out
-
-// Warstwa ma dwie części i każda dodaje swój wynik do tego, co dostała. W pierwszej tokeny patrzą na wcześniejsze
-// (atencja), w drugiej każdy token osobno przechodzi przez małą sieć.
-fn run_layer(weights: List<Float>, places: LayerPlaces, size: TextShape, values: List<Float>, length: Int, dropout: Float, seed: Int) -> LayerStates
-  width = size.width
-  first_spread = spreads(values, width)
-  first_even = evened(values, first_spread, width)
-  first_level = leveled(first_even, weights, places.first_norm, width)
-  asked = weighted(first_level, width, weights, places.look, 3 * width, zeros(3 * width))
-  shares = look_shares(asked, size, length)
-  mixed = mixed_values(dropped(shares, dropout, mix(seed, 1)), asked, size, length)
-  joined = weighted(mixed, width, weights, places.join, width, part(weights, places.join_bias, width))
-  middle = sums(values, dropped(joined, dropout, mix(seed, 2)), width)
-  second_spread = spreads(middle, width)
-  second_even = evened(middle, second_spread, width)
-  second_level = leveled(second_even, weights, places.second_norm, width)
-  wide = positive(weighted(second_level, width, weights, places.wide, 4 * width, part(weights, places.wide_bias, 4 * width)), width)
-  narrow = weighted(wide, 4 * width, weights, places.narrow, width, part(weights, places.narrow_bias, width))
-  out = sums(middle, dropped(narrow, dropout, mix(seed, 3)), width)
-  return LayerStates(first_even: first_even, first_spread: first_spread, first_level: first_level, asked: asked, shares: shares, mixed: mixed, second_even: second_even, second_spread: second_spread, second_level: second_level, wide: wide, out: out)
-
-fn weighted(values: List<Float>, cols: Int, weights: List<Float>, place: Int, outputs: Int, bias: List<Float>) -> List<Float>
-  desc To samo co {dense}, ale wagi zaczynają się w liście od numeru place.
-
-  example weighted([3, 4], 2, [9, 1, 1, 10, 0], 1, 2, [0, 5]) == [7, 35]
-
-  count = len(values) / cols * outputs
-  var out = []
-  var i = 0
-  while i < count
-    o = i % outputs
-    out = out + [at(bias, o) + dot(weights, place + o * cols, values, i / outputs * cols, cols)]
-    i = i + 1
-  return out
-
-fn sums(a: List<Float>, b: List<Float>, cols: Int) -> List<Float>
-  desc Sumy liczb z tego samego miejsca. Wiersz po wierszu, bo taką pętlę Sowa dzieli między rdzenie.
-
-  example sums([1, 2, 3, 4], [10, 20, 30, 40], 2) == [11, 22, 33, 44]
-
-  rows = len(a) / cols
-  var out = []
-  var i = 0
-  while i < rows
-    start = i * cols
-    var x = 0
-    while x < cols
-      out = out + [at(a, start + x) + at(b, start + x)]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn positive(values: List<Float>, cols: Int) -> List<Float>
-  desc To samo co {relu}, wiersz po wierszu.
-
-  example positive([1, -2, 0, 4], 2) == [1, 0, 0, 4]
-
-  rows = len(values) / cols
-  var out = []
-  var i = 0
-  while i < rows
-    start = i * cols
-    var x = 0
-    while x < cols
-      out = out + [max(at(values, start + x), 0)]
-      x = x + 1
-    i = i + 1
-  return out
-
-// Ten sam seed wyrzuca liczby z tych samych miejsc, więc uczenie, które wraca tą samą drogą, nie musi ich pamiętać.
-fn dropped(values: List<Float>, dropout: Float, seed: Int) -> List<Float>
-  desc Zeruje losowe liczby, a resztę powiększa tak, żeby średnia się nie zmieniła.
-
-  example dropped([1, 2], 0, 1) == [1, 2]
-
-  if dropout == 0
-    return values
-  count = len(values)
-  groups = (count + 127) / 128
-  var out = []
-  var i = 0
-  while i < groups
-    var state = mix(seed, i)
-    var x = i * 128
-    end = min(x + 128, count)
-    while x < end
-      state = next_random(state)
-      if to_float(state) < dropout * 2147483647
-        out = out + [0.0]
-      else
-        out = out + [at(values, x) / (1 - dropout)]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn spreads(values: List<Float>, cols: Int) -> List<Float>
-  desc Odchylenie standardowe każdego wiersza. Mała liczba pod pierwiastkiem chroni przed dzieleniem przez zero.
-
-  example spreads([1, 3, 5, 5], 2).map(spread => round(spread, 5)) == [1, 0.00316]
-
-  rows = len(values) / cols
-  var out = []
-  var i = 0
-  while i < rows
-    mean = mean_of(values, i * cols, cols)
-    var total = 0.0
-    var x = i * cols
-    while x < i * cols + cols
-      total = total + (at(values, x) - mean) * (at(values, x) - mean)
-      x = x + 1
-    out = out + [sqrt(total / cols + 0.00001)]
-    i = i + 1
-  return out
-
-fn mean_of(values: List<Float>, start: Int, count: Int) -> Float
-  var total = 0.0
-  var i = start
-  while i < start + count
-    total = total + at(values, i)
-    i = i + 1
-  return total / count
-
-fn evened(values: List<Float>, spread: List<Float>, cols: Int) -> List<Float>
-  desc Wiersze przesunięte i podzielone tak, że każdy ma średnią 0 i odchylenie 1.
-
-  example evened([1, 5, 7, 7], [2, 1], 2) == [-1, 1, 0, 0]
-
-  rows = len(values) / cols
-  var out = []
-  var i = 0
-  while i < rows
-    mean = mean_of(values, i * cols, cols)
-    var x = i * cols
-    while x < i * cols + cols
-      out = out + [(at(values, x) - mean) / at(spread, i)]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn leveled(values: List<Float>, weights: List<Float>, place: Int, cols: Int) -> List<Float>
-  desc Każda kolumna pomnożona przez swój mnożnik z wag i przesunięta o swoją liczbę. Tak model sam dobiera skalę.
-
-  example leveled([1, 2, 3, 4], [9, 1, 10, 0, 5], 1, 2) == [1, 25, 3, 45]
-
-  rows = len(values) / cols
-  var out = []
-  var i = 0
-  while i < rows
-    var x = 0
-    while x < cols
-      out = out + [at(values, i * cols + x) * at(weights, place + x) + at(weights, place + cols + x)]
-      x = x + 1
-    i = i + 1
-  return out
-
-// Atencja. Wiersz asked to trzy opisy tokenu: czego szuka, czym się zgłasza i co przekazuje (query, key i value).
-// Każdy jest podzielony na heads części i każda część działa osobno.
-fn look_shares(asked: List<Float>, size: TextShape, length: Int) -> List<Float>
-  desc
-    Jak bardzo token patrzy na każdy token swojego kawałka tekstu. Udziały dają razem 1, a dla późniejszych tokenów
-    są zerami, bo model ma zgadywać następny, a nie go podejrzeć.
-
-  heads = size.heads
-  count = len(asked) / (3 * size.width) * heads
-  var out = []
-  var i = 0
-  while i < count
-    out = out + one_look(asked, i / heads, i % heads, size, length)
-    i = i + 1
-  return out
-
-fn one_look(asked: List<Float>, row: Int, head: Int, size: TextShape, length: Int) -> List<Float>
-  stride = 3 * size.width
-  cols = size.width / size.heads
-  scale = 1 / sqrt(to_float(cols))
-  var scores = []
-  var other = row - row % length
-  while other <= row
-    scores = scores + [scale * dot(asked, row * stride + head * cols, asked, other * stride + size.width + head * cols, cols)]
-    other = other + 1
-  return shares(scores, 0, len(scores)) + zeros(length - len(scores))
-
-fn mixed_values(shares: List<Float>, asked: List<Float>, size: TextShape, length: Int) -> List<Float>
-  desc To, co tokeny przekazują, zsumowane według udziałów.
-
-  heads = size.heads
-  stride = 3 * size.width
-  cols = size.width / heads
-  count = len(shares) / length
-  var out = []
-  var i = 0
-  while i < count
-    row = i / heads
-    place = (row - row % length) * stride + 2 * size.width + i % heads * cols
-    out = out + blend(shares, i * length, 1, asked, place, stride, row % length + 1, cols)
-    i = i + 1
-  return out
-
-// Po cztery wiersze naraz, bo wtedy rzadziej czyta i zapisuje wynik.
-fn blend(scales: List<Float>, first: Int, step: Int, values: List<Float>, place: Int, stride: Int, count: Int, cols: Int) -> List<Float>
-  desc
-    Suma count wierszy po cols liczb, każdy pomnożony przez swoją liczbę ze scales. Pierwszy wiersz zaczyna się
-    w place, a następny stride dalej. Pierwszy mnożnik stoi w first, a następny step dalej.
-
-  example blend([9, 1, 9, 10, 9, 100, 9, 1000, 9, 10000], 1, 2, [9, 1, 2, 9, 3, 4, 9, 5, 6, 9, 7, 8, 9, 9, 9], 1, 3, 5, 2) == [97531, 98642]
-
-  var out = zeros(cols)
-  var i = 0
-  while i + 3 < count
-    a = place + i * stride
-    b = a + stride
-    c = b + stride
-    d = c + stride
-    from = first + i * step
-    a_scale = at(scales, from)
-    b_scale = at(scales, from + step)
-    c_scale = at(scales, from + 2 * step)
-    d_scale = at(scales, from + 3 * step)
-    var x = 0
-    while x < cols
-      out = replace_at(out, x, at(out, x) + a_scale * at(values, a + x) + b_scale * at(values, b + x) + c_scale * at(values, c + x) + d_scale * at(values, d + x))
-      x = x + 1
-    i = i + 4
-  while i < count
-    a = place + i * stride
-    a_scale = at(scales, first + i * step)
-    var x = 0
-    while x < cols
-      out = replace_at(out, x, at(out, x) + a_scale * at(values, a + x))
-      x = x + 1
-    i = i + 1
-  return out
-
-fn text_slopes(weights: List<Float>, size: TextShape, text: List<Int>, starts: List<Int>, dropout: Float, seed: Int) -> List<Float>
+fn text_slopes(weights: List<Float>, size: TextShape, text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Float>
   length = size.window
-  tokens = fragments(text, starts, length)
+  steps = text_steps(size, fragments(text, starts, length), length, dropout, seed)
   actual = fragments(text, starts.map(start => start + 1), length)
-  width = size.width
-  end = end_place(size)
-  states = run_text(weights, size, tokens, length, dropout, seed)
-  errors = score_errors(states.scores, actual, size.tokens)
-  output = weight_slopes(errors, size.tokens, states.level, width) + column_sums(errors, size.tokens)
-  level_errors = input_slopes(errors, size.tokens, weights, end + 2 * width, width)
-  var rest = norm_slopes(level_errors, states.even, width) + output
-  var values = norm_input_slopes(level_errors, states.even, states.spread, weights, end, width)
-  var number = size.layers - 1
-  while number >= 0
-    layer = layer_slopes(weights, layer_places(size, number), size, at(states.layers, number), values, length, dropout, mix(seed, number))
-    rest = layer.weights + rest
-    values = layer.inputs
-    number = number - 1
-  return description_slopes(values, size, tokens, length) + rest
-
-fn score_errors(scores: List<Float>, actual: List<Int>, tokens: Int) -> List<Float>
-  desc O ile zmienia się średni błąd, gdy rośnie każda z liczb na wyjściu: szansa, a dla prawdziwego tokenu szansa minus 1.
-
-  example score_errors([5, 5, 7, 7], [0, 1], 2) == [-0.25, 0.25, 0.25, -0.25]
-
-  count = len(actual)
-  var out = []
-  var i = 0
-  while i < count
-    chances = shares(scores, i * tokens, tokens)
-    right = at(actual, i)
-    var x = 0
-    while x < tokens
-      if x == right
-        out = out + [(at(chances, x) - 1) / count]
-      else
-        out = out + [at(chances, x) / count]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn layer_slopes(weights: List<Float>, places: LayerPlaces, size: TextShape, states: LayerStates, errors: List<Float>, length: Int, dropout: Float, seed: Int) -> LayerSlopes
-  desc To samo co {run_layer}, ale od końca. errors mówi, o ile zmienia się błąd, gdy rośnie każda liczba z wyjścia.
-
-  width = size.width
-  narrow_errors = dropped(errors, dropout, mix(seed, 3))
-  wide_errors = where_positive(input_slopes(narrow_errors, width, weights, places.narrow, 4 * width), states.wide, width)
-  second_errors = input_slopes(wide_errors, 4 * width, weights, places.wide, width)
-  middle = sums(errors, norm_input_slopes(second_errors, states.second_even, states.second_spread, weights, places.second_norm, width), width)
-  join_errors = dropped(middle, dropout, mix(seed, 2))
-  mixed_errors = input_slopes(join_errors, width, weights, places.join, width)
-  kept = dropped(states.shares, dropout, mix(seed, 1))
-  seen = dropped(share_slopes(mixed_errors, states.asked, size, length), dropout, mix(seed, 1))
-  asked_errors = asked_slopes(mixed_errors, kept, score_slopes(states.shares, seen, length, size.width / size.heads), states.asked, size, length)
-  first_errors = input_slopes(asked_errors, 3 * width, weights, places.look, width)
-  inputs = sums(middle, norm_input_slopes(first_errors, states.first_even, states.first_spread, weights, places.first_norm, width), width)
-  first = norm_slopes(first_errors, states.first_even, width) + weight_slopes(asked_errors, 3 * width, states.first_level, width) + weight_slopes(join_errors, width, states.mixed, width) + column_sums(join_errors, width)
-  second = norm_slopes(second_errors, states.second_even, width) + weight_slopes(wide_errors, 4 * width, states.second_level, width) + column_sums(wide_errors, 4 * width)
-  return LayerSlopes(weights: first + second + weight_slopes(narrow_errors, width, states.wide, 4 * width) + column_sums(narrow_errors, width), inputs: inputs)
-
-fn weight_slopes(errors: List<Float>, outputs: Int, values: List<Float>, cols: Int) -> List<Float>
-  desc Poprawki wag warstwy, która z cols liczb zrobiła outputs. values to jej wejście, a errors dotyczy wyjścia.
-
-  example weight_slopes([1, 2, 10, 20], 2, [3, 4, 5, 6], 2) == [53, 64, 106, 128]
-
-  rows = len(values) / cols
-  var out = []
-  var o = 0
-  while o < outputs
-    out = out + blend(errors, o, outputs, values, 0, cols, rows, cols)
-    o = o + 1
-  return out
-
-fn input_slopes(errors: List<Float>, outputs: Int, weights: List<Float>, place: Int, cols: Int) -> List<Float>
-  desc O ile zmienia się błąd, gdy rośnie każda liczba z wejścia tej samej warstwy.
-
-  example input_slopes([1, 10], 2, [9, 3, 4, 5, 6], 1, 2) == [53, 64]
-
-  rows = len(errors) / outputs
-  var out = []
-  var i = 0
-  while i < rows
-    out = out + blend(errors, i * outputs, 1, weights, place, cols, outputs, cols)
-    i = i + 1
-  return out
-
-fn column_sums(values: List<Float>, cols: Int) -> List<Float>
-  example column_sums([1, 2, 3, 4, 5, 6], 2) == [9, 12]
-
-  rows = len(values) / cols
-  return blend(repeated(1, rows), 0, 1, values, 0, cols, rows, cols)
-
-fn where_positive(errors: List<Float>, values: List<Float>, cols: Int) -> List<Float>
-  desc Zera tam, gdzie {positive} dało zero, bo mała zmiana wejścia nic tam nie zmienia.
-
-  example where_positive([5, 6, 7, 8], [1, 0, 0, 2], 2) == [5, 0, 0, 8]
-
-  rows = len(values) / cols
-  var out = []
-  var i = 0
-  while i < rows
-    start = i * cols
-    var x = 0
-    while x < cols
-      if at(values, start + x) > 0
-        out = out + [at(errors, start + x)]
-      else
-        out = out + [0.0]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn norm_slopes(errors: List<Float>, even: List<Float>, cols: Int) -> List<Float>
-  desc Poprawki mnożników i liczb dodawanych z {leveled}.
-
-  example norm_slopes([1, 2, 3, 4], [10, 10, 1, 2], 2) == [13, 28, 4, 6]
-
-  rows = len(even) / cols
-  var scales = []
-  var x = 0
-  while x < cols
-    var total = 0.0
-    var i = 0
-    while i < rows
-      total = total + at(errors, i * cols + x) * at(even, i * cols + x)
-      i = i + 1
-    scales = scales + [total]
-    x = x + 1
-  return scales + column_sums(errors, cols)
-
-fn norm_input_slopes(errors: List<Float>, even: List<Float>, spread: List<Float>, weights: List<Float>, place: Int, cols: Int) -> List<Float>
-  desc O ile zmienia się błąd, gdy rośnie każda liczba przed normalizacją. Zmienia ona też średnią i odchylenie wiersza.
-
-  rows = len(spread)
-  var out = []
-  var i = 0
-  while i < rows
-    start = i * cols
-    var mean = 0.0
-    var along = 0.0
-    var x = 0
-    while x < cols
-      error = at(errors, start + x) * at(weights, place + x)
-      mean = mean + error / cols
-      along = along + error * at(even, start + x) / cols
-      x = x + 1
-    x = 0
-    while x < cols
-      error = at(errors, start + x) * at(weights, place + x)
-      out = out + [(error - mean - along * at(even, start + x)) / at(spread, i)]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn share_slopes(errors: List<Float>, asked: List<Float>, size: TextShape, length: Int) -> List<Float>
-  desc O ile zmienia się błąd, gdy rośnie każdy udział z {look_shares}.
-
-  heads = size.heads
-  stride = 3 * size.width
-  cols = size.width / heads
-  count = len(errors) / cols
-  var out = []
-  var i = 0
-  while i < count
-    row = i / heads
-    place = (row - row % length) * stride + 2 * size.width + i % heads * cols
-    var other = 0
-    while other <= row % length
-      out = out + [dot(errors, i * cols, asked, place + other * stride, cols)]
-      other = other + 1
-    while other < length
-      out = out + [0.0]
-      other = other + 1
-    i = i + 1
-  return out
-
-fn score_slopes(shares: List<Float>, errors: List<Float>, length: Int, cols: Int) -> List<Float>
-  desc To samo dla liczb, z których powstały udziały. Większa liczba zabiera udział innym tokenom.
-
-  example score_slopes([0.5, 0.5], [3, 1], 2, 4) == [0.25, -0.25]
-
-  scale = 1 / sqrt(to_float(cols))
-  rows = len(shares) / length
-  var out = []
-  var i = 0
-  while i < rows
-    start = i * length
-    mean = dot(shares, start, errors, start, length)
-    var x = 0
-    while x < length
-      out = out + [scale * at(shares, start + x) * (at(errors, start + x) - mean)]
-      x = x + 1
-    i = i + 1
-  return out
-
-fn asked_slopes(errors: List<Float>, kept: List<Float>, scores: List<Float>, asked: List<Float>, size: TextShape, length: Int) -> List<Float>
-  desc O ile zmienia się błąd, gdy rośnie każda liczba z asked. Zgłoszenie i treść tokenu czytają tylko tokeny od niego do końca kawałka.
-
-  heads = size.heads
-  width = size.width
-  stride = 3 * width
-  cols = width / heads
-  count = len(errors) / cols * 3
-  var out = []
-  var i = 0
-  while i < count
-    row = i / (3 * heads)
-    head = i % heads
-    place = row % length
-    look = (row * heads + head) * length
-    part = i / heads % 3
-    if part == 0
-      out = out + blend(scores, look, 1, asked, (row - place) * stride + width + head * cols, stride, place + 1, cols)
-    else if part == 1
-      out = out + blend(scores, look + place, heads * length, asked, row * stride + head * cols, stride, length - place, cols)
-    else
-      out = out + blend(kept, look + place, heads * length, errors, row * width + head * cols, width, length - place, cols)
-    i = i + 1
-  return out
-
-fn description_slopes(errors: List<Float>, size: TextShape, tokens: List<Int>, length: Int) -> List<Float>
-  desc Poprawki opisów tokenów i opisów miejsc. Każdy zbiera je ze wszystkich wierszy, w których był użyty.
-
-  width = size.width
-  count = len(tokens)
-  var out = zeros((size.tokens + size.window) * width)
-  var i = 0
-  while i < count
-    token = at(tokens, i) * width
-    place = (size.tokens + i % length) * width
-    var x = 0
-    while x < width
-      error = at(errors, i * width + x)
-      out = replace_at(out, token + x, at(out, token + x) + error)
-      out = replace_at(out, place + x, at(out, place + x) + error)
-      x = x + 1
-    i = i + 1
-  return out
+  return step_slopes(steps + [CrossEntropy(scores: len(steps) - 1, labels: actual)], weights)

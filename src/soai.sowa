@@ -226,11 +226,24 @@ fn prune(network: Network, inputs: Matrix(value.cols == network.hidden.cols), co
     network = Weights(hidden: Table(rows: 1, cols: 2, values: [3, 0.1]), hidden_bias: [0.1], output: Table(rows: 1, cols: 1, values: [10]), output_bias: [1])
     prune(network, Table(rows: 2, cols: 2, values: [1, 0, 0, 1]), 3).hidden.values == [3, 0]
 
-type Step = Data(table: Matrix) | Learned(rows: Int(value > 0), cols: Int(value > 0)) | Dense(inputs: Int(value >= 0), weights: Int(value >= 0), bias: Int(value >= 0)) | Add(a: Int(value >= 0), b: Int(value >= 0)) | Relu(input: Int(value >= 0)) | Sigmoid(input: Int(value >= 0)) | MeanSquareError(guess: Int(value >= 0), target: Int(value >= 0)) | CrossEntropy(scores: Int(value >= 0), labels: List<Int(value >= 0)>)
+type Step = Data(table: Matrix)
+  | Learned(rows: Int(value > 0), cols: Int(value > 0))
+  | Dense(inputs: Int(value >= 0), weights: Int(value >= 0), bias: Int(value >= 0))
+  | Add(a: Int(value >= 0), b: Int(value >= 0))
+  | Relu(input: Int(value >= 0))
+  | Sigmoid(input: Int(value >= 0))
+  | MeanSquareError(guess: Int(value >= 0), target: Int(value >= 0))
+  | CrossEntropy(scores: Int(value >= 0), labels: List<Int(value >= 0)>)
+  | Embedding(table: Int(value >= 0), numbers: List<Int(value >= 0)>(len(value) > 0))
+  | LayerNorm(input: Int(value >= 0), scales: Int(value >= 0), shifts: Int(value >= 0))
+  | Columns(input: Int(value >= 0), first: Int(value >= 0), count: Int(value > 0))
+  | AttentionShares(query: Int(value >= 0), key: Int(value >= 0), heads: Int(value > 0), length: Int(value > 0))
+  | AttentionMix(shares: Int(value >= 0), value: Int(value >= 0), heads: Int(value > 0), length: Int(value > 0))
+  | Dropout(input: Int(value >= 0), rate: Float(value >= 0 && value < 1), seed: Int)
   desc
     Jedno działanie sieci na tablicach. Liczby w polach to numery wcześniejszych działań z tej samej listy, od 0.
-    Learned to kolejne rows × cols wag, których sieć się uczy, a Data to stała tablica, np. wejścia. Pozostałe
-    liczą to samo co funkcje o tych nazwach, np. {dense}.
+    Learned to kolejne rows × cols wag, których sieć się uczy, a Data to stała tablica, np. wejścia. Co liczą
+    pozostałe, opisuje tabela w docs/steps.md. Z nich składa się też model języka z {train_text}.
   doc steps.md#działania
 type StepError = WrongStep(step: Int(value >= 0), reason: String) | ExtraWeights(count: Int(value > 0))
   desc
