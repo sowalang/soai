@@ -1,0 +1,447 @@
+// Poprawki liczą się od ostatniego działania do pierwszego. Każde działanie dostaje poprawkę swojego wyniku
+// i oddaje poprawki tym, z których powstało. Działanie użyte kilka razy dostaje ich sumę.
+// Tablice mają liczby wiersz po wierszu, tak jak Table. Pusta lista poprawek znaczy, że jeszcze żadnej nie ma.
+
+fn step_sizes(steps: List<Step>, weights: List<Float>) -> List<TableSize> | StepError
+  var sizes = []
+  var left = len(weights)
+  var i = 0
+  for step in steps
+    for input in inputs_of(step)
+      if input >= i
+        return WrongStep(step: i, reason: "wskazuje działanie " + to_string(input) + ", a może tylko wcześniejsze")
+    size = try size_of(step, i, sizes, left)
+    left = left - learned_count(step)
+    sizes = sizes + [size]
+    i = i + 1
+  if left > 0
+    return ExtraWeights(count: left)
+  return sizes
+
+fn inputs_of(step: Step) -> List<Int>
+  desc Numery działań, z których powstaje wynik.
+
+  example inputs_of(Dense(inputs: 0, weights: 1, bias: 2)) == [0, 1, 2]
+
+  match step
+    Data => return []
+    Learned => return []
+    Dense s => return [s.inputs, s.weights, s.bias]
+    Add s => return [s.a, s.b]
+    Relu s => return [s.input]
+    Sigmoid s => return [s.input]
+    MeanSquareError s => return [s.guess, s.target]
+    CrossEntropy s => return [s.scores]
+
+fn learned_count(step: Step) -> Int
+  desc Ile wag bierze działanie.
+
+  match step
+    Learned s => return s.rows * s.cols
+    _ => return 0
+
+fn size_of(step: Step, number: Int(value >= 0), sizes: List<TableSize>, left: Int) -> TableSize | StepError
+  desc Rozmiar wyniku, gdy wcześniejsze działania mają rozmiary sizes, a wag zostało left.
+
+  example size_of(Learned(rows: 2, cols: 3), 4, [], 5) == WrongStep(step: 4, reason: "potrzeba 2 × 3 wag, a zostało 5")
+
+  match step
+    Data s => return TableSize(rows: s.table.rows, cols: s.table.cols)
+    Learned s =>
+      // Tak, a nie s.rows * s.cols > left, bo iloczyn wielkich liczb nie zmieściłby się w Int.
+      if s.rows > left / s.cols
+        return WrongStep(step: number, reason: "potrzeba " + to_string(s.rows) + " × " + to_string(s.cols) + " wag, a zostało " + to_string(left))
+      return TableSize(rows: s.rows, cols: s.cols)
+    Dense s =>
+      inputs = at(sizes, s.inputs)
+      weights = at(sizes, s.weights)
+      bias = at(sizes, s.bias)
+      if inputs.cols != weights.cols
+        return WrongStep(step: number, reason: "inputs ma " + size_text(inputs) + ", a weights " + size_text(weights) + ", więc kolumn nie jest tyle samo")
+      if bias.rows != 1 || bias.cols != weights.rows
+        return WrongStep(step: number, reason: "bias ma " + size_text(bias) + ", a powinien 1 × " + to_string(weights.rows) + ", bo weights ma " + size_text(weights))
+      return TableSize(rows: inputs.rows, cols: weights.rows)
+    Add s => return try same_size(at(sizes, s.a), at(sizes, s.b), number)
+    Relu s => return at(sizes, s.input)
+    Sigmoid s => return at(sizes, s.input)
+    MeanSquareError s =>
+      _ = try same_size(at(sizes, s.guess), at(sizes, s.target), number)
+      return TableSize(rows: 1, cols: 1)
+    CrossEntropy s =>
+      scores = at(sizes, s.scores)
+      if len(s.labels) != scores.rows
+        return WrongStep(step: number, reason: "scores ma " + size_text(scores) + ", a labels " + to_string(len(s.labels)) + " liczb, więc nie po jednej na wiersz")
+      for label in s.labels
+        if label >= scores.cols
+          return WrongStep(step: number, reason: "klasa " + to_string(label) + ", a scores ma kolumny od 0 do " + to_string(scores.cols - 1))
+      return TableSize(rows: 1, cols: 1)
+
+fn same_size(a: TableSize, b: TableSize, number: Int(value >= 0)) -> TableSize | StepError
+  if a != b
+    return WrongStep(step: number, reason: size_text(a) + " i " + size_text(b) + ", a rozmiary muszą być równe")
+  return a
+
+fn size_text(size: TableSize) -> String
+  example size_text(TableSize(rows: 2, cols: 3)) == "2 × 3"
+
+  return to_string(size.rows) + " × " + to_string(size.cols)
+
+fn step_values(steps: List<Step>, weights: List<Float>) -> List<Table>
+  var values = []
+  var first = 0
+  for step in steps
+    values = values + [step_result(step, values, weights, first)]
+    first = first + learned_count(step)
+  return values
+
+fn step_result(step: Step, values: List<Table>, weights: List<Float>, first: Int) -> Table
+  desc Wynik działania. Wcześniejsze mają wyniki values, a wagi działania Learned zaczynają się od numeru first.
+
+  match step
+    Data s => return s.table
+    Learned s => return Table(rows: s.rows, cols: s.cols, values: part(weights, first, s.rows * s.cols))
+    Dense s =>
+      inputs = at(values, s.inputs)
+      table = at(values, s.weights)
+      return Table(rows: inputs.rows, cols: table.rows, values: dense_values(inputs, table, at(values, s.bias).values))
+    Add s =>
+      a = at(values, s.a)
+      return a with values: pair_sums(a.values, at(values, s.b).values)
+    Relu s =>
+      input = at(values, s.input)
+      return input with values: positive_parts(input.values)
+    Sigmoid s =>
+      input = at(values, s.input)
+      return input with values: sigmoids(input.values)
+    MeanSquareError s => return one_number(square_error(at(values, s.guess).values, at(values, s.target).values))
+    CrossEntropy s => return one_number(class_error(at(values, s.scores), s.labels))
+
+fn one_number(x: Float) -> Table
+  return Table(rows: 1, cols: 1, values: [x])
+
+// Pętle, które tylko dopisują do listy, Sowa dzieli między rdzenie. Każda liczba wyniku powstaje zawsze w tej samej
+// kolejności działań, więc wynik nie zależy od liczby rdzeni.
+fn dense_values(inputs: Table, weights: Table, bias: List<Float>) -> List<Float>
+  desc Każdy wiersz inputs razy każdy wiersz weights, z bias. To samo co {dense}.
+
+  example dense_values(Table(rows: 1, cols: 2, values: [3, 4]), Table(rows: 2, cols: 2, values: [1, 0, 1, 1]), [0.5, 0]) == [3.5, 7]
+
+  outputs = weights.rows
+  cols = inputs.cols
+  numbers = weights.values
+  rows = inputs.values
+  count = inputs.rows * outputs
+  var out = []
+  var i = 0
+  while i < count
+    o = i % outputs
+    out = out + [at(bias, o) + dot(numbers, o * cols, rows, i / outputs * cols, cols)]
+    i = i + 1
+  return out
+
+fn pair_sums(a: List<Float>, b: List<Float>) -> List<Float>
+  example pair_sums([1, 2], [10, 20]) == [11, 22]
+
+  count = len(a)
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [at(a, i) + at(b, i)]
+    i = i + 1
+  return out
+
+fn positive_parts(values: List<Float>) -> List<Float>
+  example positive_parts([-1, 2]) == [0, 2]
+
+  count = len(values)
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [max(at(values, i), 0)]
+    i = i + 1
+  return out
+
+fn sigmoids(values: List<Float>) -> List<Float>
+  count = len(values)
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [sigmoid(at(values, i))]
+    i = i + 1
+  return out
+
+fn square_error(guess: List<Float>, target: List<Float>) -> Float
+  example square_error([1, 5], [1, 2]) == 4.5
+
+  var total = 0.0
+  var i = 0
+  while i < len(guess)
+    difference = at(guess, i) - at(target, i)
+    total = total + difference * difference
+    i = i + 1
+  return total / len(guess)
+
+fn class_error(scores: Table, labels: List<Int>) -> Float
+  desc Średni ln(1 / szansa) klasy z labels, gdy szanse w wierszu liczy {softmax}.
+
+  example round(class_error(Table(rows: 2, cols: 2, values: [3, 3, 0, 0]), [0, 1]), 12) == 0.69314718056
+
+  cols = scores.cols
+  var total = 0.0
+  var row = 0
+  while row < scores.rows
+    total = total + token_error(scores.values, row * cols, cols, at(labels, row))
+    row = row + 1
+  return total / scores.rows
+
+fn step_slopes(steps: List<Step>, weights: List<Float>) -> List<Float>
+  learning = depends_on_weights(steps)
+  last = len(steps) - 1
+  if not at(learning, last)
+    return zeros(len(weights))
+  values = step_values(steps, weights)
+  var slopes = []
+  for _ in steps
+    slopes = slopes + [zeros(0)]
+  slopes = replace_at(slopes, last, [1.0])
+  var i = last
+  while i >= 0
+    if at(learning, i) && len(at(slopes, i)) > 0
+      slopes = passed_back(at(steps, i), i, values, learning, slopes)
+    i = i - 1
+  var out = []
+  i = 0
+  for step in steps
+    count = learned_count(step)
+    if count > 0 && len(at(slopes, i)) == 0
+      out = out + zeros(count)
+    if count > 0 && len(at(slopes, i)) > 0
+      out = out + at(slopes, i)
+    i = i + 1
+  return out
+
+fn depends_on_weights(steps: List<Step>) -> List<Bool>
+  desc Czy wynik działania zmienia się razem z wagami. Tylko takie dostają poprawki.
+
+  example depends_on_weights([Data(table: Table(rows: 1, cols: 1, values: [2])), Relu(input: 0), Learned(rows: 1, cols: 1), Add(a: 1, b: 2)]) == [false, false, true, true]
+
+  var out = []
+  for step in steps
+    var learns = learned_count(step) > 0
+    for input in inputs_of(step)
+      learns = learns || at(out, input)
+    out = out + [learns]
+  return out
+
+fn passed_back(step: Step, number: Int, values: List<Table>, learning: List<Bool>, slopes: List<List<Float>>) -> List<List<Float>>
+  desc Dodaje do slopes poprawki działań, z których powstał wynik działania o numerze number.
+
+  slope = at(slopes, number)
+  match step
+    Data => return slopes
+    Learned => return slopes
+    Dense s =>
+      inputs = at(values, s.inputs)
+      table = at(values, s.weights)
+      // Poprawki wyniku po kolumnach: najpierw pierwsza kolumna dla każdego wiersza, potem druga.
+      across = swapped(slope, inputs.rows, table.rows)
+      var out = slopes
+      if at(learning, s.weights)
+        out = with_slope(out, s.weights, weighted_rows(across, inputs.values, inputs.rows, inputs.cols))
+      if at(learning, s.bias)
+        out = with_slope(out, s.bias, row_sums(across, inputs.rows))
+      if at(learning, s.inputs)
+        out = with_slope(out, s.inputs, dense_input_slopes(slope, table))
+      return out
+    Add s =>
+      var out = slopes
+      if at(learning, s.a)
+        out = with_slope(out, s.a, slope)
+      if at(learning, s.b)
+        out = with_slope(out, s.b, slope)
+      return out
+    Relu s => return with_slope(slopes, s.input, relu_slopes(slope, at(values, s.input).values))
+    Sigmoid s => return with_slope(slopes, s.input, sigmoid_slopes(slope, at(values, number).values))
+    MeanSquareError s =>
+      guess = at(values, s.guess).values
+      target = at(values, s.target).values
+      scale = 2 * at(slope, 0) / len(guess)
+      var out = slopes
+      if at(learning, s.guess)
+        out = with_slope(out, s.guess, differences(guess, target, scale))
+      if at(learning, s.target)
+        out = with_slope(out, s.target, differences(guess, target, -scale))
+      return out
+    CrossEntropy s => return with_slope(slopes, s.scores, class_slopes(at(values, s.scores), s.labels, at(slope, 0)))
+
+fn with_slope(slopes: List<List<Float>>, number: Int, slope: List<Float>) -> List<List<Float>>
+  desc Dodaje slope do poprawek działania o numerze number.
+
+  example with_slope([[1, 2], []], 0, [10, 20]) == [[11, 22], []]
+  example with_slope([[1, 2], []], 1, [10, 20]) == [[1, 2], [10, 20]]
+
+  if len(at(slopes, number)) == 0
+    return replace_at(slopes, number, slope)
+  return replace_at(slopes, number, pair_sums(at(slopes, number), slope))
+
+fn swapped(values: List<Float>, rows: Int, cols: Int) -> List<Float>
+  desc Tablica rows × cols czytana po kolumnach: najpierw cała pierwsza kolumna, potem druga.
+
+  example swapped([1, 2, 3, 4, 5, 6], 2, 3) == [1, 4, 2, 5, 3, 6]
+
+  count = rows * cols
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [at(values, i % rows * cols + i / rows)]
+    i = i + 1
+  return out
+
+fn dense_input_slopes(slope: List<Float>, weights: Table) -> List<Float>
+  desc Poprawki wejścia {dense}: wiersz poprawek wyniku razy każda kolumna weights.
+
+  example dense_input_slopes([1, 10], Table(rows: 2, cols: 2, values: [1, 2, 3, 4])) == [31, 42]
+
+  outputs = weights.rows
+  cols = weights.cols
+  numbers = weights.values
+  count = len(slope) / outputs * cols
+  var out = []
+  var i = 0
+  while i < count
+    row = i / cols
+    column = i % cols
+    var total = 0.0
+    var o = 0
+    while o < outputs
+      total = total + at(slope, row * outputs + o) * at(numbers, o * cols + column)
+      o = o + 1
+    out = out + [total]
+    i = i + 1
+  return out
+
+fn relu_slopes(slope: List<Float>, values: List<Float>) -> List<Float>
+  desc Poprawki wejścia {relu}: tam, gdzie wejście nie jest dodatnie, zero.
+
+  example relu_slopes([5, 6], [-1, 2]) == [0, 6]
+
+  count = len(slope)
+  var out = []
+  var i = 0
+  while i < count
+    if at(values, i) > 0
+      out = out + [at(slope, i)]
+    else
+      out = out + [0.0]
+    i = i + 1
+  return out
+
+fn sigmoid_slopes(slope: List<Float>, results: List<Float>) -> List<Float>
+  desc Poprawki wejścia {sigmoid}. Nachylenie sigmoidy to s · (1 - s), gdzie s to jej wynik.
+
+  example sigmoid_slopes([4], [0.5]) == [1]
+
+  count = len(slope)
+  var out = []
+  var i = 0
+  while i < count
+    s = at(results, i)
+    out = out + [at(slope, i) * s * (1 - s)]
+    i = i + 1
+  return out
+
+fn differences(guess: List<Float>, target: List<Float>, scale: Float) -> List<Float>
+  example differences([1, 5], [1, 2], 2) == [0, 6]
+
+  count = len(guess)
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [scale * (at(guess, i) - at(target, i))]
+    i = i + 1
+  return out
+
+fn class_slopes(scores: Table, labels: List<Int>, slope: Float) -> List<Float>
+  desc Poprawki wejścia CrossEntropy: szansa z {softmax} minus 1 przy właściwej klasie, przez liczbę wierszy.
+
+  example class_slopes(Table(rows: 1, cols: 2, values: [3, 3]), [0], 2) == [-1, 1]
+
+  cols = scores.cols
+  rows = scores.rows
+  var out = []
+  var row = 0
+  while row < rows
+    row_shares = shares(scores.values, row * cols, cols)
+    label = at(labels, row)
+    var column = 0
+    while column < cols
+      var hot = 0.0
+      if column == label
+        hot = 1.0
+      out = out + [(at(row_shares, column) - hot) / rows * slope]
+      column = column + 1
+    row = row + 1
+  return out
+
+fn weighted_rows(errors: List<Float>, values: List<Float>, rows: Int, cols: Int) -> List<Float>
+  desc Suma wierszy z values pomnożonych przez kolejne błędy. Każde rows błędów daje osobną sumę.
+
+  example weighted_rows([1, 10, 0, 2], [1, 2, 3, 4], 2, 2) == [31, 42, 6, 8]
+
+  count = len(errors) / rows
+  var out = []
+  var i = 0
+  while i < count
+    out = out + weighted_sum(errors, i * rows, values, rows, cols)
+    i = i + 1
+  return out
+
+fn weighted_sum(errors: List<Float>, start: Int, values: List<Float>, rows: Int, cols: Int) -> List<Float>
+  desc Jedna z tych sum. Dodaje po cztery wiersze naraz, bo wtedy rzadziej czyta i zapisuje wynik.
+
+  example weighted_sum([7, 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000], 1, [1, 2, 3, 4, 5, 6, 7, 8, 9], 9, 1) == [987654321]
+
+  var out = zeros(cols)
+  var i = 0
+  while i + 3 < rows
+    a = i * cols
+    b = a + cols
+    c = b + cols
+    d = c + cols
+    a_error = at(errors, start + i)
+    b_error = at(errors, start + i + 1)
+    c_error = at(errors, start + i + 2)
+    d_error = at(errors, start + i + 3)
+    var x = 0
+    while x < cols
+      out = replace_at(out, x, at(out, x) + a_error * at(values, a + x) + b_error * at(values, b + x) + c_error * at(values, c + x) + d_error * at(values, d + x))
+      x = x + 1
+    i = i + 4
+  while i < rows
+    first = i * cols
+    error = at(errors, start + i)
+    var x = 0
+    while x < cols
+      out = replace_at(out, x, at(out, x) + error * at(values, first + x))
+      x = x + 1
+    i = i + 1
+  return out
+
+fn row_sums(values: List<Float>, cols: Int) -> List<Float>
+  desc Suma każdych cols kolejnych liczb.
+
+  example row_sums([1, 2, 3, 4, 5, 6], 2) == [3, 7, 11]
+
+  count = len(values) / cols
+  var out = []
+  var row = 0
+  while row < count
+    start = row * cols
+    var total = 0.0
+    var x = 0
+    while x < cols
+      total = total + at(values, start + x)
+      x = x + 1
+    out = out + [total]
+    row = row + 1
+  return out

@@ -129,40 +129,6 @@ fn fragments(text: List<Int>, starts: List<Int>, length: Int) -> List<Int>
       i = i + 1
   return out
 
-fn token_error(scores: List<Float>, start: Int, count: Int, actual: Int) -> Float
-  desc ln(1 / szansa) tokenu actual.
-
-  example round(token_error([7, 3, 3], 1, 2, 0), 14) == 0.69314718055995
-
-  most = at(scores, place_of_largest(scores, start, count))
-  var total = 0.0
-  var i = start
-  while i < start + count
-    total = total + exp(at(scores, i) - most)
-    i = i + 1
-  return max(natural_log(total) + most - at(scores, start + actual), 0)
-
-// x to m · 2^n, gdzie m jest blisko 1. Wtedy ln(m) szybko daje szereg dla (m - 1) / (m + 1).
-fn natural_log(x: Float(value > 0)) -> Float
-  example round(natural_log(10), 15) == 2.302585092994046
-  example round(natural_log(0.001), 14) == -6.90775527898214
-
-  var m = x
-  var n = 0
-  while m > 1.5
-    m = m / 2
-    n = n + 1
-  while m < 0.75
-    m = m * 2
-    n = n - 1
-  t = (m - 1) / (m + 1)
-  var out = 0.0
-  var i = 25
-  while i > 0
-    out = out * t * t + 1 / to_float(i)
-    i = i - 2
-  return 2 * t * out + n * 0.6931471805599453
-
 fn run_text(weights: List<Float>, size: TextShape, tokens: List<Int>, length: Int, dropout: Float, seed: Int) -> TextStates
   desc Liczy wyjście modelu dla każdego tokenu. tokens to kilka kawałków tekstu, każdy po length tokenów.
 

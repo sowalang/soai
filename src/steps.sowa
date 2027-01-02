@@ -1,0 +1,26 @@
+// Moduł wewnętrzny: lista działań {Step} w przód i poprawki wag od końca. Funkcje dla użytkownika biblioteki,
+// {evaluate} i {slopes}, są w soai.sowa.
+
+type TableSize
+  desc Rozmiar wyniku jednego działania.
+
+  rows: Int
+  cols: Int
+
+fn step_sizes(steps: List<Step>, weights: List<Float>) -> List<TableSize> | StepError
+  desc Rozmiar wyniku każdego działania albo pierwszy błąd na liście.
+
+  example step_sizes([Learned(rows: 2, cols: 3), Relu(input: 0)], zeros(6)) == [TableSize(rows: 2, cols: 3), TableSize(rows: 2, cols: 3)]
+  example step_sizes([Learned(rows: 1, cols: 1), Relu(input: 1)], [5]) == WrongStep(step: 1, reason: "wskazuje działanie 1, a może tylko wcześniejsze")
+
+fn step_values(steps: List<Step>, weights: List<Float>) -> List<Table>
+  desc Wynik każdego działania, po kolei. Lista musi przejść {step_sizes}.
+
+  example at(step_values([Learned(rows: 1, cols: 2), Relu(input: 0)], [-1, 2]), 1).values == [0, 2]
+
+fn step_slopes(steps: List<Step>, weights: List<Float>) -> List<Float>
+  desc
+    O ile rośnie jedyna liczba z wyniku ostatniego działania, gdy rośnie każda z wag. Lista musi przejść
+    {step_sizes}.
+
+  example step_slopes([Learned(rows: 1, cols: 2), Sigmoid(input: 0), Learned(rows: 1, cols: 1), Dense(inputs: 1, weights: 0, bias: 2)], [0, 0, 7]) == [0.5, 0.5, 1]
