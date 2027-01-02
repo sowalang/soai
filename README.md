@@ -70,7 +70,17 @@ smaller = soai.max_pool(maps with pixels: soai.relu(maps.pixels), 2)
 | Filtry obrazu | `pad_edges`, `correlate`, `window_products` |
 | Tablice i liczby | `row`, `add`, `solve`, `exp`, `sigmoid` |
 
-Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). Kod jest w [impl/](impl/), a dalsze testy w [tests/](tests/).
+Dokładne opisy i przykłady stoją w [src/soai.sowa](src/soai.sowa). To jedyny plik, z którego korzysta program. Środek biblioteki jest w katalogach, a na górze każdego pliku stoi, co w nim jest:
+
+| Katalog w `src/` | Co jest w środku |
+|---|---|
+| [formats/](src/formats/) | pliki NumPy i PyTorcha, archiwum ZIP i liczby zapisane bajtami |
+| [tables/](src/tables/) | okna w tablicy i układy równań |
+| [classic/](src/classic/) | las losowy i podobne wiersze |
+| [networks/](src/networks/) | sieć z jedną warstwą ukrytą i warstwy sieci splotowej |
+| [language/](src/language/) | model języka: budowa, nauka i pisanie |
+
+Wprost w `src/` są jeszcze [steps.sowa](src/steps.sowa), czyli liczenie i gradient listy działań `Step`, z którego korzystają sieci i model języka, oraz [numbers.sowa](src/numbers.sowa) z drobnymi funkcjami dla wszystkich katalogów. Kod jest w [impl/](impl/) w tych samych katalogach, a dalsze testy w [tests/](tests/).
 
 - Tablica ma wiersze i kolumny, a liczby to `Float`. Tablic o trzech i więcej wymiarach nie ma. Obrazy z wieloma kanałami to `Pictures`: jeden obraz w wierszu, a obok wysokość, szerokość i liczba kanałów.
 - Rozmiary są w typach: `add` nie przyjmie tablic o różnych rozmiarach, a typ wyniku mówi, jaki on ma rozmiar.

@@ -1,0 +1,63 @@
+fn convolved(images: Images, kernels: Images(value.channels == images.channels && value.height % 2 == 1 && value.width % 2 == 1), bias: List<Float>(len(value) == kernels.pixels.rows)) -> Images(value.channels == kernels.pixels.rows && value.height == images.height && value.width == images.width && value.pixels.rows == images.pixels.rows)
+  channels = kernels.pixels.rows
+  count = images.pixels.rows * channels
+  var out = []
+  var i = 0
+  while i < count
+    out = out + filtered(images, i / channels, kernels, i % channels, at(bias, i % channels))
+    i = i + 1
+  return Pictures(channels: channels, height: images.height, width: images.width, pixels: Table(rows: images.pixels.rows, cols: channels * images.height * images.width, values: out))
+
+fn filtered(images: Images, image: Int, kernels: Images, kernel: Int, bias: Float) -> List<Float>
+  desc
+    Jeden kanał wyniku. Każda waga kernela dodaje do wyniku cały przesunięty obraz pomnożony przez siebie,
+    więc procesor liczy kilka sąsiednich liczb naraz.
+
+  height = images.height
+  width = images.width
+  pixels = images.pixels.values
+  weights = kernels.pixels.values
+  var out = zeros(height * width).map(zero => zero + bias)
+  var w = 0
+  while w < kernels.pixels.cols
+    weight = at(weights, kernel * kernels.pixels.cols + w)
+    down = w / kernels.width % kernels.height - kernels.height / 2
+    right = w % kernels.width - kernels.width / 2
+    plane = image * images.pixels.cols + w / (kernels.width * kernels.height) * height * width
+    first = max(0, -right)
+    last = min(width, width - right)
+    var y = max(0, -down)
+    while y < min(height, height - down)
+      source = plane + (y + down) * width + right
+      var x = first
+      while x < last
+        out = replace_at(out, y * width + x, at(out, y * width + x) + weight * at(pixels, source + x))
+        x = x + 1
+      y = y + 1
+    w = w + 1
+  return out
+
+fn pooled(images: Images, size: Int(value > 0 && value <= images.height && value <= images.width)) -> Images(value.channels == images.channels && value.height == images.height / size && value.width == images.width / size && value.pixels.rows == images.pixels.rows)
+  count = images.pixels.rows * images.channels
+  var out = []
+  var i = 0
+  while i < count
+    out = out + shrunk(images.pixels.values, i * images.height * images.width, images.height / size, images.width / size, images.width, size)
+    i = i + 1
+  return Pictures(channels: images.channels, height: images.height / size, width: images.width / size, pixels: Table(rows: images.pixels.rows, cols: images.channels * (images.height / size) * (images.width / size), values: out))
+
+fn shrunk(pixels: List<Float>, start: Int, rows: Int, cols: Int, width: Int, size: Int) -> List<Float>
+  desc Jeden kanał, w którym z każdego kwadratu size × size została największa liczba.
+
+  var out = []
+  var i = 0
+  while i < rows * cols
+    corner = start + i / cols * size * width + i % cols * size
+    var most = at(pixels, corner)
+    var p = 1
+    while p < size * size
+      most = max(most, at(pixels, corner + p / size * width + p % size))
+      p = p + 1
+    out = out + [most]
+    i = i + 1
+  return out

@@ -1,0 +1,120 @@
+// Plik .npy to krótki opis tekstem, a po nim same liczby. Plik .npz to zwykłe archiwum ZIP z plikami .npy.
+
+fn read(file: Bytes) -> Matrix | NumpyError
+  if len(file) < 12 || slice(file, 0, 6) != bytes([147]) + to_bytes("NUMPY")
+    return NotNumpy
+  var start = 10
+  var header_size = formats.binary.whole(file, 8, 2)
+  if at(file, 6) > 1
+    start = 12
+    header_size = formats.binary.whole(file, 8, 4)
+  data = start + header_size
+  if data > len(file)
+    return NotNumpy
+  header = to_text(slice(file, start, data)) as String or return NotNumpy
+  if contains(header, "'fortran_order': True")
+    return NotSupported(reason: "liczby są zapisane kolumnami, a nie wierszami")
+  format = try number_format(between(header, "'descr': '", "'"))
+  shape = try read_shape(between(header, "'shape': (", ")"), len(file))
+  if at(shape, 0) * at(shape, 1) * format.size != len(file) - data
+    return NotNumpy
+  if format.kind == formats.binary.Fraction && not formats.binary.all_finite(file, data, format.size)
+    return NotSupported(reason: "jest w niej NaN albo nieskończoność")
+  return Table(rows: at(shape, 0), cols: at(shape, 1), values: formats.binary.read_numbers(slice(file, data, len(file)), format))
+
+fn between(text: String, before: String, after: String) -> String
+  desc Tekst między before i after, a gdy ich nie ma, pusty.
+
+  example between("a=(1, 2)", "=(", ")") == "1, 2"
+  example between("a", "=(", ")") == ""
+
+  parts = split(text, before)
+  if len(parts) < 2
+    return ""
+  return at(split(at(parts, 1), after), 0)
+
+fn number_format(name: String) -> NumberFormat | NumpyError
+  desc Nazwa z NumPy to kolejność bajtów, rodzaj i liczba bajtów, np. "<f8". Litera b to wartość logiczna.
+
+  match name
+    "<f2" => return NumberFormat(kind: formats.binary.Fraction, size: 2)
+    "<f4" => return NumberFormat(kind: formats.binary.Fraction, size: 4)
+    "<f8" => return NumberFormat(kind: formats.binary.Fraction, size: 8)
+    "|b1" => return NumberFormat(kind: formats.binary.Unsigned, size: 1)
+    "|u1" => return NumberFormat(kind: formats.binary.Unsigned, size: 1)
+    "<u2" => return NumberFormat(kind: formats.binary.Unsigned, size: 2)
+    "<u4" => return NumberFormat(kind: formats.binary.Unsigned, size: 4)
+    "<u8" => return NumberFormat(kind: formats.binary.Unsigned, size: 8)
+    "|i1" => return NumberFormat(kind: formats.binary.Signed, size: 1)
+    "<i2" => return NumberFormat(kind: formats.binary.Signed, size: 2)
+    "<i4" => return NumberFormat(kind: formats.binary.Signed, size: 4)
+    "<i8" => return NumberFormat(kind: formats.binary.Signed, size: 8)
+    "" => return NotSupported(reason: "to nie są same liczby")
+    _ => return NotSupported(reason: "typ danych " + name)
+
+fn read_shape(text: String, most: Int) -> List<Int> | NumpyError
+  desc Wymiary jako wiersze i kolumny. Żaden nie może być większy niż most, czyli długość pliku.
+
+  example read_shape("5, 2, 3", 100) == [5, 6]
+  example read_shape("5,", 100) == [5, 1]
+  example read_shape("", 100) == [1, 1]
+
+  var sizes = []
+  for piece in split(text, ",")
+    if trim(piece) != ""
+      sizes = sizes + [parse_int(trim(piece)) as Int or return NotNumpy]
+  return formats.binary.rows_and_cols(sizes, most)
+
+fn read_archive(file: Bytes, name: String) -> Matrix | NumpyError
+  match formats.zip.read(file, name + ".npy", false)
+    Bytes array => return read(array)
+    NoFile => return NoArray(name: name)
+    formats.zip.BadZip => return NotNumpy
+    NotSupported e => return e
+
+// Opis jest dopełniony spacjami tak, żeby liczby zaczynały się w pliku od wielokrotności 64. Tak zaleca NumPy.
+fn write(m: Matrix) -> Bytes
+  header = "{'descr': '<f8', 'fortran_order': False, 'shape': (" + to_string(m.rows) + ", " + to_string(m.cols) + "), }"
+  size = (len(header) + 11 + 63) / 64 * 64 - 10
+  var padded = header
+  while len(padded) < size - 1
+    padded = padded + " "
+  var out = []
+  powers = formats.binary.powers_of_two(-1023, 1023)
+  for x in m.values
+    exponent = exponent_of(abs(x), powers)
+    digits = fraction_digits(abs(x), exponent, powers)
+    var low = digits % 281474976710656
+    var i = 0
+    while i < 6
+      out = out + [low % 256]
+      low = low / 256
+      i = i + 1
+    out = out + [exponent % 16 * 16 + digits / 281474976710656]
+    if x < 0
+      out = out + [128 + exponent / 16]
+    else
+      out = out + [exponent / 16]
+  return bytes([147]) + to_bytes("NUMPY") + bytes([1, 0, size % 256, size / 256]) + to_bytes(padded + "\n") + bytes(out)
+
+fn exponent_of(x: Float, powers: List<Float>) -> Int
+  desc Numer największej potęgi z powers nie większej niż x, a dla liczb mniejszych od drugiej z nich 0.
+
+  example exponent_of(5, [1, 2, 4, 8]) == 2
+
+  var low = 0
+  var high = len(powers)
+  while high - low > 1
+    half = (low + high) / 2
+    if at(powers, half) <= x
+      low = half
+    else
+      high = half
+  return low
+
+fn fraction_digits(x: Float, exponent: Int, powers: List<Float>) -> Int
+  desc Cyfry po jedynce jako liczba całkowita poniżej 2^52. Odwraca odczyt ułamka w {formats.binary.read_numbers}.
+
+  if exponent == 0
+    return floor(x / at(powers, 1) * 4503599627370496.0)
+  return floor((x / at(powers, exponent) - 1) * 4503599627370496.0)

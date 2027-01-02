@@ -1,0 +1,10 @@
+desc Okna w tablicy: obramowanie, korelacja z kernelem i iloczyny wszystkich par okien.
+
+fn padded(m: Matrix, size: Int(value >= 0)) -> Matrix(value.rows == m.rows + 2 * size && value.cols == m.cols + 2 * size)
+  desc Tablica m z obramowaniem, tak jak opisuje {pad_edges}.
+
+fn correlated(m: Matrix, kernel: Matrix(value.rows <= m.rows && value.cols <= m.cols)) -> Matrix(value.rows == m.rows - kernel.rows + 1 && value.cols == m.cols - kernel.cols + 1)
+  desc Korelacja m z kernelem, tak jak opisuje {correlate}.
+
+fn all_products(m: Matrix, rows: Int(value > 0 && value <= m.rows), cols: Int(value > 0 && value <= m.cols)) -> Matrix(value.rows == value.cols && value.rows == (m.rows - rows + 1) * (m.cols - cols + 1))
+  desc Iloczyny wszystkich par okien, tak jak opisuje {window_products}.

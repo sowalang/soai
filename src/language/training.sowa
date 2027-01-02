@@ -1,0 +1,7 @@
+desc Nauka modelu języka i jego średni błąd na tekście.
+
+fn average_error(model: TextModel, text: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 1)) -> Float(value >= 0)
+  desc Średni błąd na jeden token, tak jak opisuje {text_error}.
+
+fn continued(training: TextTraining, text: List<Int(value >= 0 && value < training.model.size.tokens)>(len(value) > training.model.size.window), plan: TextPlan(value.steps * value.batch <= 10000)) -> TextTraining(value.model.size == training.model.size && value.steps == training.steps + plan.steps)
+  desc Nauka po kolejnych krokach, tak jak opisuje {train_text}.

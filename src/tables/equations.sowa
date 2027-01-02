@@ -1,0 +1,4 @@
+desc Układy równań liniowych.
+
+fn solution(a: Matrix(value.rows == value.cols), b: List<Float>(len(value) == a.rows)) -> List<Float>(len(value) == a.rows) | SolveError
+  desc Rozwiązanie układu równań, tak jak opisuje {solve}.

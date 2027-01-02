@@ -1,0 +1,89 @@
+// Eliminacja Gaussa z wyborem największej liczby w kolumnie.
+fn solution(a: Matrix(value.rows == value.cols), b: List<Float>(len(value) == a.rows)) -> List<Float>(len(value) == a.rows) | SolveError
+  count = a.rows
+  width = count + 1
+  // Mniejsza liczba na przekątnej to już tylko błąd zaokrągleń.
+  smallest = largest(a.values) * 0.00000000000001
+  var table = with_right_side(a, b)
+  var step = 0
+  while step < count
+    chosen = largest_row(table, width, step)
+    if abs(at(table, chosen * width + step)) <= smallest
+      return NoSingleSolution
+    table = swap_rows(table, width, step, chosen)
+    table = clear_below(table, width, step)
+    step = step + 1
+  return read_solution(table, width)
+
+fn largest(values: List<Float>) -> Float
+  var out = 0.0
+  for x in values
+    if abs(x) > out
+      out = abs(x)
+  return out
+
+fn with_right_side(a: Matrix, b: List<Float>) -> List<Float>
+  desc Wiersze a, każdy z dopisaną na końcu liczbą z b.
+
+  values = a.values
+  var out = []
+  var y = 0
+  while y < a.rows
+    var x = 0
+    while x < a.cols
+      out = out + [at(values, y * a.cols + x)]
+      x = x + 1
+    out = out + [at(b, y)]
+    y = y + 1
+  return out
+
+fn largest_row(table: List<Float>, width: Int, step: Int) -> Int
+  desc Numer wiersza od step w dół, w którym liczba w kolumnie step jest największa co do wartości bezwzględnej.
+
+  var best = step
+  var y = step + 1
+  while y * width < len(table)
+    if abs(at(table, y * width + step)) > abs(at(table, best * width + step))
+      best = y
+    y = y + 1
+  return best
+
+fn swap_rows(table: List<Float>, width: Int, a: Int, b: Int) -> List<Float>
+  var out = table
+  var x = 0
+  while x < width
+    kept = at(out, a * width + x)
+    out = replace_at(out, a * width + x, at(out, b * width + x))
+    out = replace_at(out, b * width + x, kept)
+    x = x + 1
+  return out
+
+fn clear_below(table: List<Float>, width: Int, step: Int) -> List<Float>
+  desc Odejmuje wiersz step od wierszy pod nim tak, żeby w kolumnie step zostały w nich zera.
+
+  var out = table
+  var y = step + 1
+  while y * width < len(table)
+    factor = at(out, y * width + step) / at(out, step * width + step)
+    var x = step
+    while x < width
+      out = replace_at(out, y * width + x, at(out, y * width + x) - factor * at(out, step * width + x))
+      x = x + 1
+    y = y + 1
+  return out
+
+fn read_solution(table: List<Float>, width: Int) -> List<Float>
+  desc Liczy niewiadome od ostatniej, bo w ostatnim równaniu została tylko jedna.
+
+  count = width - 1
+  var out = zeros(count)
+  var y = count - 1
+  while y >= 0
+    var left = at(table, y * width + count)
+    var x = y + 1
+    while x < count
+      left = left - at(table, y * width + x) * at(out, x)
+      x = x + 1
+    out = replace_at(out, y, left / at(table, y * width + y))
+    y = y - 1
+  return out

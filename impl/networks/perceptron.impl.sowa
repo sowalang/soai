@@ -1,0 +1,241 @@
+// Do nauki wszystkie wagi stoją w jednej liście: hidden, hidden_bias, output i output_bias.
+type Shape
+  desc Trzy ostatnie pola to miejsca w tej liście, od których zaczynają się hidden_bias, output i output_bias.
+
+  inputs: Int(value > 0)
+  neurons: Int(value > 0)
+  outputs: Int(value > 0)
+  hidden_bias: Int
+  output: Int
+  output_bias: Int
+
+fn shape_of(network: Network) -> Shape
+  inputs = network.hidden.cols
+  neurons = network.hidden.rows
+  output = neurons * inputs + neurons
+  return Shape(inputs: inputs, neurons: neurons, outputs: network.output.rows, hidden_bias: neurons * inputs, output: output, output_bias: output + network.output.rows * neurons)
+
+fn to_list(network: Network) -> List<Float>
+  return network.hidden.values + network.hidden_bias + network.output.values + network.output_bias
+
+fn from_list(weights: List<Float>, network: Network) -> Network
+  desc Sieć o tym samym kształcie, ale z wagami z listy.
+
+  shape = shape_of(network)
+  hidden = Table(rows: shape.neurons, cols: shape.inputs, values: part(weights, 0, shape.hidden_bias))
+  output = Table(rows: shape.outputs, cols: shape.neurons, values: part(weights, shape.output, shape.outputs * shape.neurons))
+  return Weights(hidden: hidden, hidden_bias: part(weights, shape.hidden_bias, shape.neurons), output: output, output_bias: part(weights, shape.output_bias, shape.outputs))
+
+fn random_network(inputs: Int(value > 0), neurons: Int(value > 0), outputs: Int(value > 0), seed: Int(value >= 0)) -> Network(value.hidden.rows == neurons && value.hidden.cols == inputs && value.output.rows == outputs)
+  hidden = starting_weights(neurons, inputs, mix(seed, 1))
+  output = starting_weights(outputs, neurons, mix(seed, 2))
+  return Weights(hidden: Table(rows: neurons, cols: inputs, values: hidden), hidden_bias: starting_weights(neurons, 1, mix(seed, 3)), output: Table(rows: outputs, cols: neurons, values: output), output_bias: starting_weights(outputs, 1, mix(seed, 4)))
+
+fn starting_weights(rows: Int, cols: Int, seed: Int) -> List<Float>(len(value) == rows * cols)
+  desc Liczby losowe z przedziału tym węższego, im więcej jest kolumn. Suma wiersza ma wtedy zawsze podobny rozmiar.
+
+  reach = sqrt(3 / to_float(cols))
+  var state = seed
+  var out = []
+  var i = 0
+  while i < rows * cols
+    state = next_random(state)
+    out = out + [(to_float(state) / 1073741823.5 - 1) * reach]
+    i = i + 1
+  return out
+
+fn predictions(network: Network, inputs: Matrix(value.cols == network.hidden.cols)) -> Matrix(value.rows == inputs.rows && value.cols == network.output.rows)
+  neurons = network.hidden.rows
+  outputs = network.output.rows
+  states = neuron_values(network, inputs)
+  weights = network.output.values
+  bias = network.output_bias
+  var out = []
+  var i = 0
+  while i < inputs.rows * outputs
+    o = i % outputs
+    out = out + [at(bias, o) + dot(weights, o * neurons, states, i / outputs * neurons, neurons)]
+    i = i + 1
+  return Table(rows: inputs.rows, cols: outputs, values: out)
+
+fn neuron_values(network: Network, inputs: Matrix) -> List<Float>
+  desc Wartości neuronów ukrytych dla pierwszego wiersza, potem dla drugiego i tak dalej.
+
+  neurons = network.hidden.rows
+  cols = network.hidden.cols
+  weights = network.hidden.values
+  bias = network.hidden_bias
+  values = inputs.values
+  var out = []
+  var i = 0
+  while i < inputs.rows * neurons
+    n = i % neurons
+    out = out + [sigmoid(at(bias, n) + dot(weights, n * cols, values, i / neurons * cols, cols))]
+    i = i + 1
+  return out
+
+// Adam: speed to wygładzony kierunek poprawki, a spread to wygładzony kwadrat. Poprawka to iloraz speed i pierwiastka
+// ze spread, więc każda waga zmienia się w podobnym tempie. Dzielenie przez 1 - 0,9^n wyrównuje start od zera.
+fn learned(network: Network, inputs: Matrix(value.cols == network.hidden.cols), targets: Matrix(value.rows == inputs.rows && value.cols == network.output.rows), plan: TrainingPlan) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
+  shape = shape_of(network)
+  start = to_list(network)
+  count = len(start)
+  steps = plan.epochs * ((inputs.rows + plan.batch - 1) / plan.batch)
+  var weights = start
+  var speed = zeros(count)
+  var spread = zeros(count)
+  var speed_gap = 1.0
+  var spread_gap = 1.0
+  var step = 0
+  var epoch = 0
+  while epoch < plan.epochs
+    order = shuffled(inputs.rows, mix(plan.seed, epoch))
+    var first = 0
+    while first < inputs.rows
+      slopes = network_slopes(weights, shape, inputs, targets, part_of_order(order, first, plan.batch))
+      rate = plan.rate * (1 - to_float(step) / steps)
+      speed_gap = speed_gap * 0.9
+      spread_gap = spread_gap * 0.999
+      speed_scale = 1 / (1 - speed_gap)
+      spread_scale = 1 / (1 - spread_gap)
+      var i = 0
+      while i < count
+        speed = replace_at(speed, i, 0.9 * at(speed, i) + 0.1 * at(slopes, i))
+        spread = replace_at(spread, i, 0.999 * at(spread, i) + 0.001 * at(slopes, i) * at(slopes, i))
+        if at(start, i) != 0
+          weights = replace_at(weights, i, at(weights, i) - rate * at(speed, i) * speed_scale / (sqrt(at(spread, i) * spread_scale) + 0.00000001))
+        i = i + 1
+      step = step + 1
+      first = first + plan.batch
+    epoch = epoch + 1
+  return from_list(weights, network)
+
+fn network_slopes(weights: List<Float>, shape: Shape, inputs: Matrix, targets: Matrix, rows: List<Int>(len(value) > 0)) -> List<Float>
+  desc O ile zmienia się średni kwadrat błędu na wierszach rows, gdy rośnie każda z wag.
+
+  // Wartości z NumPy, zgodne też z tym, o ile błąd naprawdę się zmienia po zmianie wagi o milionową część.
+  example
+    network = Weights(hidden: Table(rows: 2, cols: 2, values: [0.5, -0.5, 0, 1]), hidden_bias: [0, 0.3], output: Table(rows: 2, cols: 2, values: [2, 0.001, -4, 0.001]), output_bias: [1, 1])
+    slopes = network_slopes(to_list(network), shape_of(network), Table(rows: 4, cols: 2, values: [0, 0, 0, 1, 1, 0, 1, 1]), Table(rows: 4, cols: 2, values: [0, 1, 1, 0, 1, 0, 2, -1]), [2, 0, 3])
+    slopes.map(slope => round(slope, 9)) == [0.661642437, -0.000130972, -0.000019776, 0.000000088, 1.661546697, -0.000019682, 0.591982981, 0.621765583, -0.64210848, -0.667811144, 1.082284461, -1.162634202]
+  example
+    // Siedem wierszy, więc cztery dodane naraz i trzy osobno.
+    network = Weights(hidden: Table(rows: 2, cols: 2, values: [0.5, -0.5, 0, 1]), hidden_bias: [0, 0.3], output: Table(rows: 2, cols: 2, values: [2, 0.001, -4, 0.001]), output_bias: [1, 1])
+    slopes = network_slopes(to_list(network), shape_of(network), Table(rows: 8, cols: 2, values: [0, 0, 0, 1, 1, 0, 1, 1, 2, 1, 1, 2, 0, 3, 3, 0]), Table(rows: 8, cols: 2, values: [0, 1, 1, 0, 1, 0, 2, -1, 0, 0, 1, 1, 3, 1, 0, 2]), [1, 7, 3, 0, 6, 2, 4])
+    slopes.map(slope => round(slope, 9)) == [2.413686562, 0.447255295, -0.000143282, -0.000010585, 1.650673754, -0.000052961, 0.75942321, 0.594579102, -0.952752454, -0.961342088, 1.035709132, -1.497827438]
+
+  return step_slopes(network_steps(shape, picked_rows(inputs, rows), picked_rows(targets, rows)), weights)
+
+fn network_steps(shape: Shape, inputs: Matrix, targets: Matrix) -> List<Step>
+  desc Sieć z jedną warstwą ukrytą jako lista działań. Wagi biorą w kolejności z {to_list}.
+
+  return [
+    Data(table: inputs),
+    Learned(rows: shape.neurons, cols: shape.inputs),
+    Learned(rows: 1, cols: shape.neurons),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    Sigmoid(input: 3),
+    Learned(rows: shape.outputs, cols: shape.neurons),
+    Learned(rows: 1, cols: shape.outputs),
+    Dense(inputs: 4, weights: 5, bias: 6),
+    Data(table: targets),
+    MeanSquareError(guess: 7, target: 8),
+  ]
+
+fn picked_rows(table: Matrix, rows: List<Int>(len(value) > 0)) -> Matrix
+  desc Wiersze o numerach z rows, w tej kolejności.
+
+  example picked_rows(Table(rows: 3, cols: 2, values: [1, 2, 3, 4, 5, 6]), [2, 0]) == Table(rows: 2, cols: 2, values: [5, 6, 1, 2])
+
+  cols = table.cols
+  values = table.values
+  count = len(rows) * cols
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [at(values, at(rows, i / cols) * cols + i % cols)]
+    i = i + 1
+  return Table(rows: len(rows), cols: cols, values: out)
+
+fn part_of_order(order: List<Int>, first: Int, batch: Int) -> List<Int>(len(value) > 0)
+  desc Numery wierszy jednej paczki. Ostatnia paczka może być krótsza.
+
+  example part_of_order([4, 2, 3, 0, 1], 3, 3) == [0, 1]
+
+  last = min(first + batch, len(order))
+  var out = []
+  var i = first
+  while i < last
+    out = out + [at(order, i)]
+    i = i + 1
+  return out
+
+fn pruned(network: Network, inputs: Matrix(value.cols == network.hidden.cols), count: Int(value >= 0)) -> Network(value.hidden.rows == network.hidden.rows && value.hidden.cols == network.hidden.cols && value.output.rows == network.output.rows)
+  weights = to_list(network)
+  effects = weight_effects(network, inputs)
+  var out = zeros(len(weights))
+  var left = count
+  for i in sort_by(numbers_to(len(weights)), i => -at(effects, i))
+    if left > 0
+      out = replace_at(out, i, at(weights, i))
+      left = left - 1
+  return from_list(out, network)
+
+// Ile waga znaczy, mówi iloczyn trzech liczb: jej wielkości, rozrzutu tego, co mnoży, i tego, jak mocno dalej
+// idzie zmiana w neuronie. Przy bias rozrzut to 1, a za wyjściem nie ma już nic, więc mocy też jest 1.
+fn weight_effects(network: Network, inputs: Matrix) -> List<Float>
+  // Wartości z NumPy.
+  example
+    network = Weights(hidden: Table(rows: 2, cols: 2, values: [0.5, -0.5, 0, 1]), hidden_bias: [0, 0.3], output: Table(rows: 2, cols: 2, values: [2, 0.001, -4, 0.001]), output_bias: [1, 1])
+    effects = weight_effects(network, Table(rows: 4, cols: 2, values: [0, 0, 0, 2, 1, -1, 5, 1]))
+    effects.map(effect => round(effect, 6)) == [0.862278, 0.467636, 0, 0.000284, 0, 0.000076, 0.464253, 0.000219, 0.928506, 0.000219, 1, 1]
+
+  cols = network.hidden.cols
+  neurons = network.hidden.rows
+  states = neuron_values(network, inputs)
+  input_spread = column_spreads(inputs.values, cols)
+  state_spread = column_spreads(states, neurons)
+  power = numbers_to(neurons).map(n => mean_slope(states, n, neurons) * output_power(network.output.values, n, neurons))
+  hidden = numbers_to(neurons * cols).map(i => abs(at(network.hidden.values, i)) * at(input_spread, i % cols) * at(power, i / cols))
+  hidden_bias = numbers_to(neurons).map(n => abs(at(network.hidden_bias, n)) * at(power, n))
+  output = numbers_to(len(network.output.values)).map(i => abs(at(network.output.values, i)) * at(state_spread, i % neurons))
+  return hidden + hidden_bias + output + network.output_bias.map(bias => abs(bias))
+
+fn column_spreads(values: List<Float>, cols: Int) -> List<Float>
+  desc Odchylenie standardowe każdej kolumny.
+
+  example column_spreads([1, 5, 7, 5], 2) == [3, 0]
+
+  rows = len(values) / cols
+  var out = []
+  for x in numbers_to(cols)
+    var total = 0.0
+    for y in numbers_to(rows)
+      total = total + at(values, y * cols + x)
+    var squares = 0.0
+    for y in numbers_to(rows)
+      squares = squares + (at(values, y * cols + x) - total / rows) * (at(values, y * cols + x) - total / rows)
+    out = out + [sqrt(squares / rows)]
+  return out
+
+fn mean_slope(states: List<Float>, neuron: Int, neurons: Int) -> Float
+  desc Średnie nachylenie sigmoidy w tym neuronie. Jest małe, gdy neuron prawie zawsze daje 0 albo 1.
+
+  var total = 0.0
+  var i = neuron
+  while i < len(states)
+    total = total + at(states, i) * (1 - at(states, i))
+    i = i + neurons
+  return total / (len(states) / neurons)
+
+fn output_power(output: List<Float>, neuron: Int, neurons: Int) -> Float
+  desc Długość wektora wag, z którymi neuron wchodzi do wyjść.
+
+  example output_power([3, 0, 4, 0], 0, 2) == 5
+
+  var total = 0.0
+  var i = neuron
+  while i < len(output)
+    total = total + at(output, i) * at(output, i)
+    i = i + neurons
+  return sqrt(total)

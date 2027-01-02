@@ -1,0 +1,4 @@
+desc Pisanie tekstu modelem języka: token po tokenie, każdy wylosowany według szans.
+
+fn next_tokens(model: TextModel, start: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0), count: Int(value >= 0), temperature: Float(value >= 0), seed: Int(value >= 0)) -> List<Int(value >= 0 && value < model.size.tokens)>(len(value) == count)
+  desc Dalszy ciąg tekstu, tak jak opisuje {write_text}.
