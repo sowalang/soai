@@ -5,14 +5,36 @@ fn start_weights(size: TextShape, seed: Int) -> List<Float>
 
   example len(start_weights(TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1), 1)) == 275
 
-fn next_scores(model: TextModel, text: List<Int>) -> List<Float>
+fn text_steps(size: TextShape, tokens: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Step>(len(value) > 0)
+  desc
+    Model jako lista działań dla {step_values} i {step_slopes}. tokens to kilka kawałków tekstu, każdy po length
+    tokenów, tylko ostatni może być krótszy. Ostatnie działanie daje wyjście: dla każdego tokenu po jednej liczbie na
+    każdy możliwy następny.
+  doc steps.md#model-języka
+
+  example
+    size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+    steps = text_steps(size, [0, 1, 2, 0], 2, 0, 1)
+    at(step_values(steps, zeros(272) + [5, 6, 7]), len(steps) - 1) == Table(rows: 4, cols: 3, values: [5, 6, 7, 5, 6, 7, 5, 6, 7, 5, 6, 7])
+
+fn next_scores(model: TextModel, text: List<Int(value >= 0)>(len(value) > 0)) -> List<Float>
   desc Wyjście modelu dla ostatniego tokenu z text: liczba dla każdego tokenu, przed zamianą na szanse.
 
   example
     size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
     next_scores(TextWeights(size: size, weights: zeros(272) + [5, 6, 7]), [0, 1]) == [5, 6, 7]
 
-fn fragment_errors(model: TextModel, text: List<Int>, starts: List<Int>, length: Int) -> List<Float>
+fn text_values(model: TextModel, text: List<Int(value >= 0)>(len(value) > 0), before: List<Table>) -> List<Table>
+  desc
+    Wyniki wszystkich działań modelu dla ostatnich window tokenów text, tak jak liczy je {step_values}. before to
+    wyniki dla text bez ostatniego tokenu albo []. Dopóki text mieści się w oknie, {grown_values} liczy tylko wiersze
+    ostatniego tokenu.
+
+  example
+    model = new_text_model(TextSize(tokens: 3, window: 4, width: 4, heads: 2, layers: 1), 1)
+    text_values(model, [0, 1, 2], text_values(model, [0, 1], [])) == text_values(model, [0, 1, 2], [])
+
+fn fragment_errors(model: TextModel, text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), length: Int(value > 0)) -> List<Float>
   desc Błąd dla każdego tokenu z kawałków text. Kawałki zaczynają się w starts i mają length tokenów.
 
   example
@@ -20,7 +42,7 @@ fn fragment_errors(model: TextModel, text: List<Int>, starts: List<Int>, length:
     errors = fragment_errors(TextWeights(size: size, weights: zeros(275)), [0, 1, 2, 0], [0, 1], 2)
     errors.map(error => round(error, 9)) == [1.098612289, 1.098612289, 1.098612289, 1.098612289]
 
-fn text_slopes(weights: List<Float>, size: TextShape, text: List<Int>, starts: List<Int>, dropout: Float, seed: Int) -> List<Float>
+fn text_slopes(weights: List<Float>, size: TextShape, text: List<Int(value >= 0)>, starts: List<Int(value >= 0)>(len(value) > 0), dropout: Float(value >= 0 && value < 1), seed: Int) -> List<Float>
   desc
     O ile zmienia się średni błąd, gdy rośnie każda z wag. Błąd liczy się z kawałków text, które zaczynają się
     w starts i mają po window tokenów.

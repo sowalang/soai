@@ -1637,11 +1637,15 @@ fn next_chances(model: TextModel, text: List<Int(value >= 0 && value < model.siz
   return shares(next_scores(model, text), 0, model.size.tokens)
 
 fn write_text(model: TextModel, start: List<Int(value >= 0 && value < model.size.tokens)>(len(value) > 0), count: Int(value >= 0), temperature: Float(value >= 0), seed: Int(value >= 0)) -> List<Int(value >= 0 && value < model.size.tokens)>(len(value) == count)
+  tokens = model.size.tokens
   draws = random_numbers(count, seed)
   var text = start
+  var values = []
   var out = []
   for draw in draws
-    token = drawn(next_scores(model, text), temperature, draw)
+    values = text_values(model, text, values)
+    scores = at(values, len(values) - 1)
+    token = drawn(part(scores.values, (scores.rows - 1) * tokens, tokens), temperature, draw)
     text = text + [token]
     out = out + [token]
   return out
@@ -1686,7 +1690,7 @@ fn text_error(model: TextModel, text: List<Int(value >= 0 && value < model.size.
     errors = errors + fragment_errors(model, text, [whole * window], known % window)
   return sum(errors) / known
 
-fn steps_from(start: Int, step: Int, count: Int) -> List<Int>
+fn steps_from(start: Int(value >= 0), step: Int(value > 0), count: Int(value > 0)) -> List<Int(value >= 0)>(len(value) == count)
   example steps_from(10, 5, 3) == [10, 15, 20]
 
   return numbers_to(count).map(i => start + i * step)
@@ -1735,7 +1739,7 @@ fn power(x: Float, exponent: Int) -> Float
     i = i + 1
   return out
 
-fn random_places(count: Int, limit: Int, seed: Int) -> List<Int>
+fn random_places(count: Int(value > 0), limit: Int(value > 0), seed: Int) -> List<Int(value >= 0)>(len(value) == count)
   desc Losowe numery od 0 do limit - 1. Mogą się powtarzać.
 
   var state = seed

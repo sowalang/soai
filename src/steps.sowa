@@ -18,6 +18,18 @@ fn step_values(steps: List<Step>, weights: List<Float>) -> List<Table>
 
   example at(step_values([Learned(rows: 1, cols: 2), Relu(input: 0)], [-1, 2]), 1).values == [0, 2]
 
+fn grown_values(steps: List<Step>, weights: List<Float>, before: List<Table>) -> List<Table>
+  desc
+    To samo co {step_values}, gdy before to wyniki tych samych działań dla krótszego tekstu, a wcześniejsze wiersze
+    każdego wyniku przy dłuższym tekście się nie zmieniają. Liczy tylko nowe wiersze, więc pisanie tekstu token po
+    tokenie nie liczy wcześniejszych od nowa. Tak działa KV cache w innych bibliotekach.
+
+  example
+    short = [Learned(rows: 2, cols: 2), Embedding(table: 0, numbers: [1]), Relu(input: 1)]
+    long = [Learned(rows: 2, cols: 2), Embedding(table: 0, numbers: [1, 0]), Relu(input: 1)]
+    weights = [1, -2, -3, 4]
+    grown_values(long, weights, step_values(short, weights)) == step_values(long, weights)
+
 fn step_slopes(steps: List<Step>, weights: List<Float>) -> List<Float>
   desc
     O ile rośnie jedyna liczba z wyniku ostatniego działania, gdy rośnie każda z wag. Lista musi przejść
