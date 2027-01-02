@@ -393,6 +393,10 @@ fn slopes(steps: List<Step>(len(value) > 0), weights: List<Float>) -> List<Float
   // Target też może się uczyć: wtedy dostaje poprawkę z minusem.
   example slopes([Learned(rows: 1, cols: 1), Learned(rows: 1, cols: 1), MeanSquareError(guess: 0, target: 1)], [5, 2]) == [6, -6]
   example slopes([Learned(rows: 1, cols: 2), Relu(input: 0), Data(table: Table(rows: 1, cols: 2, values: [0, 0])), MeanSquareError(guess: 1, target: 2)], [-3, 3]) == [0, 3]
+  // W zerze Relu też nie przepuszcza poprawki, tak jak w PyTorchu.
+  example slopes([Learned(rows: 1, cols: 2), Relu(input: 0), Data(table: Table(rows: 1, cols: 2, values: [1, 1])), MeanSquareError(guess: 1, target: 2)], [0, 3]) == [0, 2]
+  // Działanie numer 2 zależy od wagi, ale ostatnie go nie używa.
+  example slopes([Learned(rows: 1, cols: 1), Data(table: Table(rows: 1, cols: 1, values: [2])), MeanSquareError(guess: 0, target: 1), MeanSquareError(guess: 0, target: 1)], [5]) == [6]
 
 test Poprawki Dense, Sigmoid i MeanSquareError zgadzają się z tym, o ile zmienia się błąd
   // Wejście, wagi i oczekiwany wynik to Learned, więc poprawki dostają wszystkie pola Dense i oba MeanSquareError.
@@ -424,6 +428,42 @@ test Poprawki Relu, Add i CrossEntropy zgadzają się z tym, o ile zmienia się 
     CrossEntropy(scores: 8, labels: [4, 0, 2, 0]),
   ]
   weights = spread_weights(32, 3)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
+test Błąd w środku sieci dostaje poprawkę od dalszych działań
+  // Oba błędy idą dalej przez Dense, więc ich poprawka to waga, a nie 1.
+  steps = [
+    Data(table: Table(rows: 2, cols: 2, values: spread_weights(4, 4))),
+    Learned(rows: 3, cols: 2),
+    Learned(rows: 1, cols: 3),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    CrossEntropy(scores: 3, labels: [1, 2]),
+    Data(table: Table(rows: 2, cols: 3, values: spread_weights(6, 5))),
+    MeanSquareError(guess: 3, target: 5),
+    Learned(rows: 1, cols: 1),
+    Learned(rows: 1, cols: 1),
+    Dense(inputs: 4, weights: 7, bias: 8),
+    Learned(rows: 1, cols: 1),
+    Dense(inputs: 6, weights: 10, bias: 8),
+    Add(a: 9, b: 11),
+  ]
+  weights = spread_weights(12, 6)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
+
+test Poprawki z dziewięciu wierszy naraz zgadzają się z tym, o ile zmienia się błąd
+  // Dense dodaje wiersze po cztery, więc tu są dwie czwórki i jeden wiersz osobno.
+  steps = [
+    Data(table: Table(rows: 9, cols: 3, values: spread_weights(27, 7))),
+    Learned(rows: 2, cols: 3),
+    Learned(rows: 1, cols: 2),
+    Dense(inputs: 0, weights: 1, bias: 2),
+    Sigmoid(input: 3),
+    Data(table: Table(rows: 9, cols: 2, values: spread_weights(18, 8))),
+    MeanSquareError(guess: 4, target: 5),
+  ]
+  weights = spread_weights(8, 9)
   found = try slopes(steps, weights)
   largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001
 

@@ -213,10 +213,11 @@ fn step_slopes(steps: List<Step>, weights: List<Float>) -> List<Float>
   i = 0
   for step in steps
     count = learned_count(step)
-    if count > 0 && len(at(slopes, i)) == 0
-      out = out + zeros(count)
-    if count > 0 && len(at(slopes, i)) > 0
-      out = out + at(slopes, i)
+    if count > 0
+      if len(at(slopes, i)) == 0
+        out = out + zeros(count)
+      else
+        out = out + at(slopes, i)
     i = i + 1
   return out
 
