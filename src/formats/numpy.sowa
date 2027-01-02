@@ -1,0 +1,12 @@
+desc Pliki NumPy: .npy z jedną tablicą i .npz, czyli archiwum ZIP z plikami .npy.
+
+type NumberFormat = formats.binary.NumberFormat
+
+fn read(file: Bytes) -> Matrix | NumpyError
+  desc Tablica z pliku .npy, tak jak opisuje {read_npy}.
+
+fn read_archive(file: Bytes, name: String) -> Matrix | NumpyError
+  desc Tablica name z pliku .npz, tak jak opisuje {read_npz}.
+
+fn write(m: Matrix) -> Bytes
+  desc Plik .npy z tablicą m, tak jak opisuje {write_npy}.

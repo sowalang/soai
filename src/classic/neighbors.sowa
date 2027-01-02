@@ -1,0 +1,4 @@
+desc Najbardziej podobne wiersze, czyli najbliżsi sąsiedzi według cosinusa.
+
+fn most_similar(points: Matrix, queries: Matrix(value.cols == points.cols), count: Int(value > 0 && value <= points.rows)) -> List<List<Neighbor>>(len(value) == queries.rows)
+  desc Najbardziej podobne wiersze, tak jak opisuje {nearest_rows}.

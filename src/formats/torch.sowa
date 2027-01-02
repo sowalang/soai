@@ -1,0 +1,6 @@
+desc Pliki .pth z PyTorcha. Czyta z nich same tablice i niczego z pliku nie uruchamia.
+
+type NumberFormat = formats.binary.NumberFormat
+
+fn read(file: Bytes, name: String) -> Matrix | TorchError | NoArray | NotSupported
+  desc Tablica name z pliku .pth, tak jak opisuje {read_pth}.

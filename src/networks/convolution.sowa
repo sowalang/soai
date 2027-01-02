@@ -1,0 +1,7 @@
+desc Warstwy sieci splotowej dla obrazów: splot z kernelami i zmniejszanie największą liczbą.
+
+fn convolved(images: Images, kernels: Images(value.channels == images.channels && value.height % 2 == 1 && value.width % 2 == 1), bias: List<Float>(len(value) == kernels.pixels.rows)) -> Images(value.channels == kernels.pixels.rows && value.height == images.height && value.width == images.width && value.pixels.rows == images.pixels.rows)
+  desc Obrazy po splocie z kernelami, tak jak opisuje {convolve}.
+
+fn pooled(images: Images, size: Int(value > 0 && value <= images.height && value <= images.width)) -> Images(value.channels == images.channels && value.height == images.height / size && value.width == images.width / size && value.pixels.rows == images.pixels.rows)
+  desc Obrazy zmniejszone size razy, tak jak opisuje {max_pool}.
