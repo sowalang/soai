@@ -1,0 +1,139 @@
+fn whole(file: Bytes, start: Int, count: Int) -> Int
+  var out = 0
+  var i = count - 1
+  while i >= 0
+    out = out * 256 + at(file, start + i)
+    i = i - 1
+  return out
+
+fn read_numbers(data: Bytes, format: NumberFormat) -> List<Float>
+  match format.kind
+    Fraction =>
+      if format.size == 2
+        return tiny_fractions(data)
+      if format.size == 4
+        return short_fractions(data)
+      return long_fractions(data)
+    Signed => return whole_numbers(data, format.size, true)
+    Unsigned => return whole_numbers(data, format.size, false)
+
+fn whole_numbers(data: Bytes, size: Int, signed: Bool) -> List<Float>
+  var out = []
+  var i = 0
+  while i < len(data)
+    out = out + [whole_number(data, i, size, signed)]
+    i = i + size
+  return out
+
+fn whole_number(data: Bytes, start: Int, size: Int, signed: Bool) -> Float
+  desc Osiem bajtów nie mieści się w Int, więc dolne i górne cztery liczą się osobno.
+
+  example whole_number(bytes([255, 255]), 0, 2, true) == -1
+  example whole_number(bytes([255, 255]), 0, 2, false) == 65535
+  example whole_number(bytes([254, 255, 255, 255, 255, 255, 255, 255]), 0, 8, true) == -2
+
+  if size == 8
+    return whole_number(data, start + 4, 4, signed) * 4294967296.0 + whole(data, start, 4)
+  number = whole(data, start, size)
+  if signed && at(data, start + size - 1) >= 128
+    return to_float(number - shift_left(1, 8 * size))
+  return to_float(number)
+
+fn tiny_fractions(data: Bytes) -> List<Float>
+  powers = powers_of_two(-15, 15)
+  var out = []
+  var i = 0
+  while i < len(data)
+    out = out + [tiny_fraction(data, i, powers)]
+    i = i + 2
+  return out
+
+fn tiny_fraction(data: Bytes, start: Int, powers: List<Float>) -> Float
+  desc Dwa bajty: znak, 5 bitów wykładnika i 10 bitów ułamka.
+
+  high = at(data, start + 1)
+  digits = at(data, start) + 256 * (high % 4)
+  return signed_fraction(to_float(digits) / 1024, high % 128 / 4, high >= 128, powers)
+
+fn short_fractions(data: Bytes) -> List<Float>
+  powers = powers_of_two(-127, 127)
+  var out = []
+  var i = 0
+  while i < len(data)
+    out = out + [short_fraction(data, i, powers)]
+    i = i + 4
+  return out
+
+fn short_fraction(data: Bytes, start: Int, powers: List<Float>) -> Float
+  desc Cztery bajty: znak, 8 bitów wykładnika i 23 bity ułamka.
+
+  digits = at(data, start) + 256 * at(data, start + 1) + 65536 * (at(data, start + 2) % 128)
+  exponent = at(data, start + 3) % 128 * 2 + at(data, start + 2) / 128
+  return signed_fraction(to_float(digits) / 8388608, exponent, at(data, start + 3) >= 128, powers)
+
+fn long_fractions(data: Bytes) -> List<Float>
+  powers = powers_of_two(-1023, 1023)
+  var out = []
+  var i = 0
+  while i < len(data)
+    out = out + [long_fraction(data, i, powers)]
+    i = i + 8
+  return out
+
+fn long_fraction(data: Bytes, start: Int, powers: List<Float>) -> Float
+  desc Osiem bajtów: znak, 11 bitów wykładnika i 52 bity ułamka.
+
+  digits = whole(data, start, 6) + 281474976710656 * (at(data, start + 6) % 16)
+  exponent = at(data, start + 7) % 128 * 16 + at(data, start + 6) / 16
+  return signed_fraction(to_float(digits) / 4503599627370496.0, exponent, at(data, start + 7) >= 128, powers)
+
+fn signed_fraction(digits: Float, exponent: Int, negative: Bool, powers: List<Float>) -> Float
+  desc Przed ułamkiem stoi 1, której w pliku nie ma. Przy wykładniku 0 stoi tam 0, a potęga jest taka jak przy 1.
+
+  var out = (1 + digits) * at(powers, exponent)
+  if exponent == 0
+    out = digits * at(powers, 1)
+  if negative
+    return -out
+  return out
+
+fn all_finite(file: Bytes, start: Int, size: Int) -> Bool
+  // NaN i nieskończoność mają w ułamku same jedynki w bitach wykładnika.
+  // Dwa najważniejsze bajty bez znaku. W krótszym zapisie wykładnik jest krótszy, więc jedynek jest mniej.
+  var lowest = 31744
+  if size == 4
+    lowest = 32640
+  if size == 8
+    lowest = 32752
+  var i = start + size - 1
+  while i < len(file)
+    if at(file, i) % 128 * 256 + at(file, i - 1) >= lowest
+      return false
+    i = i + size
+  return true
+
+fn rows_and_cols(sizes: List<Int>, most: Int) -> List<Int> | NumpyError
+  var rows = 1
+  var cols = 1
+  var number = 0
+  for size in sizes
+    if size == 0
+      return NotSupported(reason: "nie ma w niej żadnej liczby")
+    if size < 0 || size > most || cols > most
+      return NotNumpy
+    if number == 0
+      rows = size
+    else
+      cols = cols * size
+    number = number + 1
+  if cols > most
+    return NotNumpy
+  return [rows, cols]
+
+fn powers_of_two(first: Int, last: Int) -> List<Float>
+  var out = []
+  var i = first
+  while i <= last
+    out = out + [two_to(i)]
+    i = i + 1
+  return out

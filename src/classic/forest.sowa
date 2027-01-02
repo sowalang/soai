@@ -1,0 +1,7 @@
+desc Las losowy: wiele drzew decyzyjnych, a każde uczy się na innym losowaniu wierszy i kolumn.
+
+fn grow_trees(points: Matrix, labels: List<Int>(len(value) == points.rows), plan: ForestPlan) -> List<Tree>(len(value) == plan.trees)
+  desc Drzewa lasu, tak jak opisuje {grow_forest}.
+
+fn answers(trees: List<Tree>(len(value) > 0), points: Matrix) -> List<Int>(len(value) == points.rows)
+  desc Odpowiedź lasu dla każdego wiersza, tak jak opisuje {vote}.

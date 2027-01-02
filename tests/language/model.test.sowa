@@ -1,0 +1,19 @@
+test Pisanie token po tokenie liczy to samo co liczenie całego tekstu od nowa
+  // Okno ma 3 tokeny, więc dwa ostatnie teksty już się w nim nie mieszczą i liczą się od nowa.
+  model = new_text_model(small_size(), 3)
+  one = text_values(model, [4], [])
+  two = text_values(model, [4, 0], one)
+  two == text_values(model, [4, 0], [])
+  three = text_values(model, [4, 0, 3], two)
+  three == text_values(model, [4, 0, 3], [])
+  four = text_values(model, [4, 0, 3, 1], three)
+  four == text_values(model, [4, 0, 3, 1], [])
+  text_values(model, [4, 0, 3, 1, 2], four) == text_values(model, [4, 0, 3, 1, 2], [])
+
+test Poprawki całego modelu języka z dropout zgadzają się z tym, o ile zmienia się błąd
+  size = TextSize(tokens: 3, window: 2, width: 4, heads: 2, layers: 1)
+  model = text_steps(size, [0, 1, 2, 0], 2, 0.1, 7)
+  steps = model + [CrossEntropy(scores: len(model) - 1, labels: [1, 2, 0, 1])]
+  weights = spread_weights(275, 13)
+  found = try slopes(steps, weights)
+  largest_gap(found, numeric_slopes(steps, weights)) < 0.0000001

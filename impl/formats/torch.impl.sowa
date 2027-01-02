@@ -1,0 +1,259 @@
+// Plik .pth to archiwum ZIP. Same liczby są w nim w plikach data/0, data/1 i tak dalej, a data.pkl mówi, która tablica
+// gdzie leży. Ten spis to program dla maszyny ze stosem. Python może w nim wywołać dowolną funkcję, a tutaj maszyna
+// zna tylko polecenia, które opisują tablice, i niczego nie wywołuje.
+type Item = Number(number: Int) | Words(text: String) | Group(items: List<Item>) | PythonName(name: String) | Mark | Other
+  | Tensor(numbers: String, file: String, start: Int, sizes: List<Int>, steps: List<Int>)
+
+fn read(file: Bytes, name: String) -> Matrix | TorchError | NoArray | NotSupported
+  tensor = try find_tensor(try torch_file(file, "data.pkl"), name)
+  if formats.zip.read(file, "byteorder", true) == to_bytes("big")
+    return NotSupported(reason: "bajty liczb są zapisane od najważniejszego")
+  format = try storage_format(tensor.numbers)
+  numbers = try torch_file(file, "data/" + tensor.file)
+  match formats.binary.rows_and_cols(tensor.sizes, len(numbers))
+    NotSupported e => return e
+    NumpyError => return NotTorch
+    List shape =>
+      start = tensor.start * format.size
+      end = start + at(shape, 0) * at(shape, 1) * format.size
+      if start < 0 || end > len(numbers)
+        return NotTorch
+      if not in_order(tensor.sizes, tensor.steps)
+        return NotSupported(reason: "liczby nie leżą w niej po kolei")
+      values = slice(numbers, start, end)
+      if format.kind == formats.binary.Fraction && not formats.binary.all_finite(values, 0, format.size)
+        return NotSupported(reason: "jest w niej NaN albo nieskończoność")
+      return Table(rows: at(shape, 0), cols: at(shape, 1), values: formats.binary.read_numbers(values, format))
+
+fn torch_file(file: Bytes, name: String) -> Bytes | TorchError | NotSupported
+  match formats.zip.read(file, name, true)
+    Bytes content => return content
+    formats.zip.ZipError => return NotTorch
+    NotSupported e => return e
+
+fn storage_format(name: String) -> NumberFormat | NotSupported
+  desc Rodzaj liczb według nazwy z PyTorcha.
+
+  match name
+    "torch HalfStorage" => return NumberFormat(kind: formats.binary.Fraction, size: 2)
+    "torch FloatStorage" => return NumberFormat(kind: formats.binary.Fraction, size: 4)
+    "torch DoubleStorage" => return NumberFormat(kind: formats.binary.Fraction, size: 8)
+    "torch BoolStorage" => return NumberFormat(kind: formats.binary.Unsigned, size: 1)
+    "torch ByteStorage" => return NumberFormat(kind: formats.binary.Unsigned, size: 1)
+    "torch CharStorage" => return NumberFormat(kind: formats.binary.Signed, size: 1)
+    "torch ShortStorage" => return NumberFormat(kind: formats.binary.Signed, size: 2)
+    "torch IntStorage" => return NumberFormat(kind: formats.binary.Signed, size: 4)
+    "torch LongStorage" => return NumberFormat(kind: formats.binary.Signed, size: 8)
+    _ => return NotSupported(reason: "typ danych " + name)
+
+fn in_order(sizes: List<Int>, steps: List<Int>) -> Bool
+  desc
+    Czy liczby leżą po kolei. steps mówi, co ile liczb leżą sąsiednie miejsca w każdym wymiarze.
+    Przy wymiarze 1 nie ma sąsiadów, więc krok nic nie znaczy.
+
+  example in_order([2, 3], [3, 1])
+  example in_order([2, 1], [1, 7])
+  example not in_order([2, 3], [1, 2])
+
+  if len(steps) != len(sizes)
+    return false
+  var expected = 1
+  var i = len(sizes) - 1
+  while i >= 0
+    if at(sizes, i) != 1 && at(steps, i) != expected
+      return false
+    expected = expected * at(sizes, i)
+    i = i - 1
+  return true
+
+// Polecenie z data.pkl: co robi, ile bajtów za nim stoi i ile rzeczy zdejmuje ze stosu. -1 to wszystkie do ostatniego Mark.
+type Action = Skip | PutMark | PutOther | PutNumber | PutWords | PutPythonName | PutGroup | Save | Load | Call | Fill
+
+type Command
+  action: Action
+  size: Int
+  taken: Int
+
+fn command(program: Bytes, place: Int) -> Command | NotSupported
+  desc Polecenie w miejscu place. Numery poleceń są szesnastkowe, tak jak w module pickletools.
+
+  example command(to_bytes("K0"), 0) == Command(action: PutNumber, size: 1, taken: 0)
+
+  code = to_hex(slice(program, place, place + 1))
+  match code
+    // Numer wersji.
+    "80" => return Command(action: Skip, size: 1, taken: 0)
+    // Zamienia opis miejsca, w którym są liczby, na same liczby. Tu wystarcza opis, więc zostaje na stosie.
+    "51" => return Command(action: Skip, size: 0, taken: 0)
+    // Dopisują coś do rzeczy na wierzchu stosu: pola obiektu, jeden element listy albo kilka.
+    "62" => return Command(action: Skip, size: 0, taken: 1)
+    "61" => return Command(action: Skip, size: 0, taken: 1)
+    "65" => return Command(action: Skip, size: 0, taken: -1)
+    "28" => return Command(action: PutMark, size: 0, taken: 0)
+    // None, prawda, fałsz, pusta lista i pusty słownik.
+    "4e" => return Command(action: PutOther, size: 0, taken: 0)
+    "88" => return Command(action: PutOther, size: 0, taken: 0)
+    "89" => return Command(action: PutOther, size: 0, taken: 0)
+    "5d" => return Command(action: PutOther, size: 0, taken: 0)
+    "7d" => return Command(action: PutOther, size: 0, taken: 0)
+    // Ułamek, duża liczba całkowita i nowy obiekt z klasy i parametrów.
+    "47" => return Command(action: PutOther, size: 8, taken: 0)
+    "8a" => return Command(action: PutOther, size: 1 + number_at(program, place + 1, 1), taken: 0)
+    "81" => return Command(action: PutOther, size: 0, taken: 2)
+    // Liczby całkowite.
+    "4b" => return Command(action: PutNumber, size: 1, taken: 0)
+    "4d" => return Command(action: PutNumber, size: 2, taken: 0)
+    "4a" => return Command(action: PutNumber, size: 4, taken: 0)
+    // Tekst z długością na początku i nazwa z Pythona: moduł i słowo, każde w osobnej linii.
+    "58" => return Command(action: PutWords, size: 4 + number_at(program, place + 1, 4), taken: 0)
+    "63" => return Command(action: PutPythonName, size: two_lines(program, place + 1), taken: 0)
+    // Grupa wartości w nawiasie.
+    "29" => return Command(action: PutGroup, size: 0, taken: 0)
+    "85" => return Command(action: PutGroup, size: 0, taken: 1)
+    "86" => return Command(action: PutGroup, size: 0, taken: 2)
+    "87" => return Command(action: PutGroup, size: 0, taken: 3)
+    "74" => return Command(action: PutGroup, size: 0, taken: -1)
+    // Zapamiętanie wierzchu stosu pod numerem i położenie go z powrotem.
+    "71" => return Command(action: Save, size: 1, taken: 0)
+    "72" => return Command(action: Save, size: 4, taken: 0)
+    "68" => return Command(action: Load, size: 1, taken: 0)
+    "6a" => return Command(action: Load, size: 4, taken: 0)
+    "52" => return Command(action: Call, size: 0, taken: 2)
+    // Jedna para słownika albo kilka.
+    "73" => return Command(action: Fill, size: 0, taken: 2)
+    "75" => return Command(action: Fill, size: 0, taken: -1)
+    _ => return NotSupported(reason: "polecenie pickle " + code)
+
+fn number_at(program: Bytes, start: Int, count: Int) -> Int
+  desc Liczba z count bajtów, a 0, gdy plik kończy się wcześniej.
+
+  if start + count > len(program)
+    return 0
+  return formats.binary.whole(program, start, count)
+
+fn two_lines(program: Bytes, start: Int) -> Int
+  desc Długość dwóch linii razem ze znakami końca linii.
+
+  example two_lines(to_bytes("ab\nc\nd"), 0) == 5
+
+  var i = start
+  var lines = 0
+  while i < len(program) && lines < 2
+    if at(program, i) == 10
+      lines = lines + 1
+    i = i + 1
+  return i - start
+
+fn find_tensor(program: Bytes, name: String) -> Tensor | TorchError | NoArray | NotSupported
+  desc Wykonuje polecenia, aż któreś wpisze do słownika tablicę o tej nazwie.
+
+  var stack = Stack(items: [], depth: 0)
+  var saved = empty_map()
+  var i = 0
+  // Kropka kończy program.
+  while i < len(program) && at(program, i) != 46
+    step = try command(program, i)
+    start = i + 1
+    i = start + step.size
+    if i > len(program)
+      return NotTorch
+    taken = try taken_items(stack, step.taken)
+    stack = stack with depth: stack.depth - len(taken)
+    // Mark tylko zaznacza początek, więc nie jest jedną z wartości.
+    items = taken.filter(item => item is not Mark)
+    if step.action == Fill
+      match value_of(items, name)
+        Tensor found => return found
+        NoArray => stack = stack
+    else if step.action == Save
+      top = try taken_items(stack, 1)
+      saved = put(saved, formats.binary.whole(program, start, step.size), at(top, 0))
+    else if step.action == Load
+      stack = push(stack, get(saved, formats.binary.whole(program, start, step.size)) as Item or return NotTorch)
+    else if step.action != Skip
+      stack = push(stack, made(step.action, slice(program, start, i), items))
+  return NoArray(name: name)
+
+type Stack
+  desc Na stosie jest pierwszych depth rzeczy z items. Reszta to miejsce po zdjętych, które następne zajmą bez kopiowania listy.
+
+  items: List<Item>
+  depth: Int
+
+fn push(stack: Stack, item: Item) -> Stack
+  if stack.depth < len(stack.items)
+    return stack with items: replace_at(stack.items, stack.depth, item), depth: stack.depth + 1
+  return stack with items: stack.items + [item], depth: stack.depth + 1
+
+fn taken_items(stack: Stack, count: Int) -> List<Item> | TorchError
+  desc Rzeczy z wierzchu stosu, od najgłębszej. Przy count -1 wszystkie od ostatniego Mark razem z nim.
+
+  var start = stack.depth - count
+  if count < 0
+    start = stack.depth - 1
+    while start >= 0 && at(stack.items, start) is not Mark
+      start = start - 1
+  if start < 0
+    return NotTorch
+  var out = []
+  while start < stack.depth
+    out = out + [at(stack.items, start)]
+    start = start + 1
+  return out
+
+fn value_of(pairs: List<Item>, name: String) -> Tensor | NoArray
+  desc Tablica, która stoi zaraz za swoją nazwą.
+
+  var i = 0
+  while i + 1 < len(pairs)
+    if at(pairs, i) == Words(text: name)
+      match at(pairs, i + 1)
+        Tensor found => return found
+        _ => return NoArray(name: name)
+    i = i + 2
+  return NoArray(name: name)
+
+fn made(action: Action, operand: Bytes, items: List<Item>) -> Item
+  desc Co polecenie kładzie na stos.
+
+  match action
+    PutMark => return Mark
+    PutNumber => return Number(number: formats.binary.whole(operand, 0, len(operand)))
+    PutWords => return Words(text: to_text(slice(operand, 4, len(operand))) as String or "")
+    PutPythonName => return PythonName(name: trim(join(split(to_text(operand) as String or "", "\n"), " ")))
+    PutGroup => return Group(items: items)
+    Call => return called(items)
+    _ => return Other
+
+fn called(items: List<Item>) -> Item
+  desc Wynik funkcji z Pythona. Liczą się tylko dwie, które składają tablicę, a każda inna daje Other.
+
+  match items
+    [PythonName function, Group group] =>
+      values = group.items
+      if function.name == "torch._utils _rebuild_parameter" && len(values) > 0
+        return at(values, 0)
+      if function.name == "torch._utils _rebuild_tensor_v2" && len(values) >= 4
+        return tensor(at(values, 0), at(values, 1), at(values, 2), at(values, 3))
+      return Other
+    _ => return Other
+
+fn tensor(place: Item, start: Item, sizes: Item, steps: Item) -> Item
+  desc Tablica z opisu miejsca: słowo storage, rodzaj liczb, plik, urządzenie i ile liczb jest w pliku.
+
+  match [place, start, sizes, steps]
+    [Group p, Number s, Group z, Group k] =>
+      match p.items
+        [Words, PythonName numbers, Words file, Words, Number] => return Tensor(numbers: numbers.name, file: file.text, start: s.number, sizes: all_numbers(z.items), steps: all_numbers(k.items))
+        _ => return Other
+    _ => return Other
+
+fn all_numbers(items: List<Item>) -> List<Int>
+  desc Same liczby z listy.
+
+  var out = []
+  for item in items
+    match item
+      Number n => out = out + [n.number]
+      _ => out = out + []
+  return out

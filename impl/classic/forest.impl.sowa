@@ -1,0 +1,215 @@
+// Klasy mają w środku numery od 0, a wiersze są raz posortowane po każdej kolumnie.
+type Lesson
+  desc Dane do nauki jednego drzewa. class_of to numer klasy wiersza, a drawn mówi, ile razy go wylosowano.
+
+  values: List<Float>
+  cols: Int
+  class_of: List<Int>
+  drawn: List<Int>
+  labels: List<Int>
+  min_rows: Int
+
+type Cut = BestCut(column: Int, limit: Float, score: Float) | NoCut
+
+fn grow_trees(points: Matrix, labels: List<Int>(len(value) == points.rows), plan: ForestPlan) -> List<Tree>(len(value) == plan.trees)
+  values = points.values
+  cols = points.cols
+  var orders = []
+  for column in numbers_to(cols)
+    orders = orders + [sort_by(numbers_to(points.rows), y => at(values, y * cols + column))]
+  classes = distinct(labels)
+  class_of = class_numbers(labels, classes)
+  var out = []
+  for number in numbers_to(plan.trees)
+    state = mix(plan.seed, number)
+    drawn = draw(points.rows, state)
+    lesson = Lesson(values: values, cols: cols, class_of: class_of, drawn: drawn, labels: classes, min_rows: plan.min_rows)
+    out = out + [grow(lesson, orders.map(order => order.filter(y => at(drawn, y) > 0)), plan.depth, state)]
+  return out
+
+fn class_numbers(labels: List<Int>, classes: List<Int>) -> List<Int>
+  example class_numbers([7, 5, 7], [7, 5]) == [0, 1, 0]
+
+  var numbers = empty_map()
+  for label in classes
+    numbers = put(numbers, label, len(numbers))
+  var out = []
+  for label in labels
+    out = out + [get(numbers, label) as Int or 0]
+  return out
+
+fn draw(count: Int, seed: Int) -> List<Int>
+  desc Losuje count razy jeden z count wierszy. Wynik mówi, ile razy trafił się każdy.
+
+  var out = repeat_zero(count)
+  var state = seed
+  var i = 0
+  while i < count
+    state = next_random(state)
+    y = state % count
+    out = replace_at(out, y, at(out, y) + 1)
+    i = i + 1
+  return out
+
+fn grow(lesson: Lesson, orders: List<List<Int>>, depth: Int, seed: Int) -> Tree
+  desc Drzewo dla wierszy z orders. To te same wiersze w każdej liście, posortowane po innej kolumnie.
+
+  totals = tally(lesson, at(orders, 0))
+  answer = Leaf(label: at(lesson.labels, most(totals)))
+  if depth == 0 || at(totals, most(totals)) == sum(totals)
+    return answer
+  match best_cut(lesson, orders, totals, seed)
+    NoCut => return answer
+    BestCut cut =>
+      low = grow(lesson, orders.map(order => one_side(lesson, order, cut.column, cut.limit, true)), depth - 1, mix(seed, 1))
+      high = grow(lesson, orders.map(order => one_side(lesson, order, cut.column, cut.limit, false)), depth - 1, mix(seed, 2))
+      return Split(column: cut.column, limit: cut.limit, low: low, high: high)
+
+fn tally(lesson: Lesson, rows: List<Int>) -> List<Int>
+  desc Ile wylosowanych wierszy ma każda klasa.
+
+  var out = repeat_zero(len(lesson.labels))
+  for y in rows
+    class = at(lesson.class_of, y)
+    out = replace_at(out, class, at(out, class) + at(lesson.drawn, y))
+  return out
+
+fn most(counts: List<Int>) -> Int
+  desc Numer największej liczby, a przy remisie pierwszej z nich.
+
+  example most([1, 3, 3]) == 1
+  example most([1, 3, 5]) == 2
+
+  var best = 0
+  var i = 1
+  while i < len(counts)
+    if at(counts, i) > at(counts, best)
+      best = i
+    i = i + 1
+  return best
+
+fn one_side(lesson: Lesson, rows: List<Int>, column: Int, limit: Float, low: Bool) -> List<Int>
+  values = lesson.values
+  cols = lesson.cols
+  var out = []
+  for y in rows
+    if (at(values, y * cols + column) <= limit) == low
+      out = out + [y]
+  return out
+
+// Sprawdza tyle losowych kolumn, ile wynosi pierwiastek z ich liczby. Kolumny, której nie da się podzielić, nie liczy.
+fn best_cut(lesson: Lesson, orders: List<List<Int>>, totals: List<Int>, seed: Int) -> Cut
+  wanted = floor(sqrt(to_float(lesson.cols)))
+  var column = 0
+  var limit = 0.0
+  var score = 0.0
+  var checked = 0
+  for candidate in shuffled(lesson.cols, seed)
+    if checked < wanted
+      match column_cut(lesson, at(orders, candidate), candidate, totals)
+        NoCut => checked = checked + 0
+        BestCut cut =>
+          checked = checked + 1
+          if cut.score > score
+            column = candidate
+            limit = cut.limit
+            score = cut.score
+  if checked == 0
+    return NoCut
+  return BestCut(column: column, limit: limit, score: score)
+
+// Przesuwa wiersze po jednym z high do low i po każdym ocenia podział. Ocena to suma kwadratów liczb wierszy
+// z każdej klasy, podzielona przez liczbę wierszy po tej stronie. Najwięcej jest wtedy, gdy każda strona ma jedną klasę.
+fn column_cut(lesson: Lesson, order: List<Int>, column: Int, totals: List<Int>) -> Cut
+  example column_cut(two_columns([1, 2, 3, 4, 5, 6], 4), [0, 1, 2, 3, 4, 5], 1, [4, 5]) == BestCut(column: 1, limit: 4.5, score: 7.4)
+  // Równych wartości nie da się rozdzielić, więc następny w kolejności jest podział po dwóch wierszach.
+  example column_cut(two_columns([1, 2, 3, 4, 4, 6], 3), [0, 1, 2, 3, 4, 5], 1, [4, 5]) == BestCut(column: 1, limit: 2.5, score: 3 + 26 / 6.0)
+  example column_cut(two_columns([1, 2, 3, 4, 5, 6], 5), [0, 1, 2, 3, 4, 5], 1, [4, 5]) == NoCut
+
+  values = lesson.values
+  cols = lesson.cols
+  class_of = lesson.class_of
+  drawn = lesson.drawn
+  all = sum(totals)
+  var low = repeat_zero(len(totals))
+  var high = totals
+  var low_rows = 0
+  var low_squares = 0
+  var high_squares = 0
+  for count in totals
+    high_squares = high_squares + count * count
+  var limit = 0.0
+  var score = 0.0
+  var i = 0
+  while i + 1 < len(order)
+    y = at(order, i)
+    class = at(class_of, y)
+    times = at(drawn, y)
+    low_squares = low_squares + 2 * times * at(low, class) + times * times
+    high_squares = high_squares - 2 * times * at(high, class) + times * times
+    low = replace_at(low, class, at(low, class) + times)
+    high = replace_at(high, class, at(high, class) - times)
+    low_rows = low_rows + times
+    here = at(values, y * cols + column)
+    next = at(values, at(order, i + 1) * cols + column)
+    if here < next && low_rows >= lesson.min_rows && all - low_rows >= lesson.min_rows
+      now = to_float(low_squares) / low_rows + to_float(high_squares) / (all - low_rows)
+      if now > score
+        score = now
+        limit = middle(here, next)
+    i = i + 1
+  if score == 0
+    return NoCut
+  return BestCut(column: column, limit: limit, score: score)
+
+fn two_columns(second: List<Float>, min_rows: Int) -> Lesson
+  desc Tylko do testów: sześć wierszy, w pierwszej kolumnie same zera, a niektóre wiersze wylosowane kilka razy.
+
+  values = numbers_to(12).map(i => at(second, i / 2) * (i % 2))
+  return Lesson(values: values, cols: 2, class_of: [0, 0, 1, 0, 1, 1], drawn: [1, 2, 1, 1, 3, 1], labels: [7, 8], min_rows: min_rows)
+
+fn middle(a: Float, b: Float) -> Float
+  desc Środek między a i b. Gdy zaokrągliłby się do b, zwraca a, żeby granica zawsze je rozdzielała.
+
+  example middle(1, 2) == 1.5
+  example middle(1.0000000000000002, 1.0000000000000004) == 1.0000000000000002
+
+  out = a / 2 + b / 2
+  if out >= a && out < b
+    return out
+  return a
+
+fn answers(trees: List<Tree>(len(value) > 0), points: Matrix) -> List<Int>(len(value) == points.rows)
+  var out = []
+  for y in numbers_to(points.rows)
+    out = out + [most_common(trees.map(tree => answer_for(tree, points, y)))]
+  return out
+
+fn answer_for(tree: Tree, points: Matrix, y: Int) -> Int
+  match tree
+    Leaf leaf => return leaf.label
+    Split split =>
+      var value = 0.0
+      if split.column < points.cols
+        value = at(points.values, y * points.cols + split.column)
+      if value <= split.limit
+        return answer_for(split.low, points, y)
+      return answer_for(split.high, points, y)
+
+fn most_common(answers: List<Int>) -> Int
+  desc Najczęstsza liczba, a przy remisie ta, która była wcześniej.
+
+  example most_common([4, 2, 2, 4, 9]) == 4
+
+  var counts = empty_map()
+  for answer in answers
+    counts = put(counts, answer, (get(counts, answer) as Int or 0) + 1)
+  return at(keys(counts), most(values(counts)))
+
+fn repeat_zero(count: Int) -> List<Int>
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [0]
+    i = i + 1
+  return out

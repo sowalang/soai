@@ -1,0 +1,59 @@
+// Spis plików w archiwum stoi na jego końcu. Każda pozycja ma 46 bajtów, nazwę i dwa dodatki, a w niej miejsce pliku.
+fn read(file: Bytes, name: String, in_folder: Bool) -> Bytes | ZipError | NotSupported
+  end = find_end(file)
+  if end < 0
+    return BadZip
+  var entry = formats.binary.whole(file, end + 16, 4)
+  var left = formats.binary.whole(file, end + 10, 2)
+  while left > 0
+    if entry + 46 > end || formats.binary.whole(file, entry, 4) != 33639248
+      return BadZip
+    name_end = entry + 46 + formats.binary.whole(file, entry + 28, 2)
+    if name_end > end
+      return BadZip
+    var start = entry + 46
+    if in_folder
+      start = after_slash(file, start, name_end)
+    if slice(file, start, name_end) == to_bytes(name)
+      if formats.binary.whole(file, entry + 10, 2) != 0
+        return NotSupported(reason: "plik jest skompresowany")
+      return stored_file(file, formats.binary.whole(file, entry + 42, 4), formats.binary.whole(file, entry + 20, 4))
+    entry = name_end + formats.binary.whole(file, entry + 30, 2) + formats.binary.whole(file, entry + 32, 2)
+    left = left - 1
+  return NoFile
+
+fn after_slash(file: Bytes, start: Int, end: Int) -> Int
+  desc Miejsce za pierwszym znakiem / między start i end, a gdy go nie ma, end.
+
+  example after_slash(to_bytes("ab/c/d"), 0, 6) == 3
+  example after_slash(to_bytes("ab/c/d"), 0, 2) == 2
+
+  var i = start
+  while i < end
+    i = i + 1
+    if at(file, i - 1) == 47
+      return i
+  return end
+
+fn find_end(file: Bytes) -> Int
+  desc Gdzie zaczyna się koniec archiwum, albo -1. Po nim może być już tylko komentarz do 65535 bajtów.
+
+  example find_end(bytes([80, 75, 5, 6]) + to_bytes("123456789012345678")) == 0
+  example find_end(to_bytes("abc")) == -1
+
+  var i = len(file) - 22
+  while i >= 0 && i >= len(file) - 22 - 65535
+    if at(file, i) == 80 && formats.binary.whole(file, i, 4) == 101010256
+      return i
+    i = i - 1
+  return -1
+
+fn stored_file(file: Bytes, start: Int, size: Int) -> Bytes | ZipError
+  desc Plik z archiwum. Stoi przed nim drugi nagłówek: 30 bajtów, nazwa i dodatek.
+
+  if start + 30 > len(file) || formats.binary.whole(file, start, 4) != 67324752
+    return BadZip
+  data = start + 30 + formats.binary.whole(file, start + 26, 2) + formats.binary.whole(file, start + 28, 2)
+  if data + size > len(file)
+    return BadZip
+  return slice(file, data, data + size)

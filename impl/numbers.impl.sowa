@@ -94,3 +94,39 @@ fn repeated(number: Float, count: Int) -> List<Float>
     out = out + [number]
     i = i + 1
   return out
+
+fn two_to(n: Int) -> Float
+  var base = 2.0
+  var left = n
+  if n < 0
+    base = 0.5
+    left = -n
+  var out = 1.0
+  while left > 0
+    if left % 2 == 1
+      out = out * base
+    left = left / 2
+    if left > 0
+      base = base * base
+  return out
+
+fn shuffled(count: Int, seed: Int) -> List<Int>
+  var out = numbers_to(count)
+  var state = mix(seed, count)
+  var i = count - 1
+  while i > 0
+    state = next_random(state)
+    other = state % (i + 1)
+    kept = at(out, i)
+    out = replace_at(out, i, at(out, other))
+    out = replace_at(out, other, kept)
+    i = i - 1
+  return out
+
+fn numbers_to(count: Int) -> List<Int>
+  var out = []
+  var i = 0
+  while i < count
+    out = out + [i]
+    i = i + 1
+  return out
